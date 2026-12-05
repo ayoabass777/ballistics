@@ -25,8 +25,11 @@ export async function POST(request: NextRequest) {
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
     });
+    // One message for every rejection (wrong code, other email, used, expired), so
+    // the form never tells anyone which codes or emails exist; it leads with the
+    // usual cause, a mistyped code or a different email.
     if (upstream.ok) return NextResponse.json({ sent: true }, { headers: { 'Cache-Control': 'no-store' } });
-    return NextResponse.json({ error: upstream.status === 400 ? 'Invalid or expired code for this email' : 'Could not send invitation. Please try later.' }, { status: upstream.status === 400 ? 400 : 503 });
+    return NextResponse.json({ error: upstream.status === 400 ? "That code doesn't match this email. Paste the code and enter the email it was sent to. Each code works once, before it expires." : 'Could not send invitation. Please try later.' }, { status: upstream.status === 400 ? 400 : 503 });
   } catch {
     return NextResponse.json({ error: 'Could not send invitation. Please try later.' }, { status: 503 });
   }
