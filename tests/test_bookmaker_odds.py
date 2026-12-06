@@ -124,3 +124,9 @@ def test_graded_prefers_pinnacle_and_report_bands():
     text = bo.report(rows)
     assert "2 graded markets" in text and "+10 or more" in text
     assert bo.report([]) == "No graded markets yet."
+
+
+def test_outcome_with_overlapping_team_names():
+    assert bo.outcome("Inter Miami Win", "Inter", "Inter Miami", 0, 1) is True
+    assert bo.outcome("Inter Miami Over 0.5", "Inter", "Inter Miami", 2, 0) is False
+    assert bo.outcome("Inter Win", "Inter", "Inter Miami", 2, 0) is True

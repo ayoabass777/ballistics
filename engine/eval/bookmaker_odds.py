@@ -254,7 +254,9 @@ def outcome(market: str, home: str, away: str, hg: int, ag: int) -> bool | None:
         return 1 <= tot <= 4
     if market == "BTTS Yes":
         return hg > 0 and ag > 0
-    for label, g, o in (("Match", tot, None), (home, hg, ag), (away, ag, hg)):
+    # longest label first, so "Inter Miami Win" is not read as "Inter" + "Miami Win"
+    sides = sorted(((home, hg, ag), (away, ag, hg)), key=lambda t: -len(t[0]))
+    for label, g, o in (("Match", tot, None), *sides):
         if market.startswith(label + " "):
             rest = market[len(label) + 1:]
             if rest == "Win":
@@ -267,22 +269,20 @@ def outcome(market: str, home: str, away: str, hg: int, ag: int) -> bool | None:
 
 
 REPORT_SQL = """
-WITH ch AS (   -- our last chance before kickoff
-  SELECT DISTINCT ON (c.fixture_id, c.market) c.*
+WITH paired AS (   -- our last run before kickoff that also has bookmaker prices
+  SELECT c.fixture_id, c.market, max(c.run_ds) AS run_ds
   FROM raw.engine_market_chances c
-  ORDER BY c.fixture_id, c.market, c.run_ds DESC
-), od AS (     -- each bookmaker's last price before kickoff
-  SELECT DISTINCT ON (o.fixture_id, o.market, o.bookmaker_id) o.*
-  FROM raw.bookmaker_odds o
-  ORDER BY o.fixture_id, o.market, o.bookmaker_id, o.run_ds DESC
+  JOIN raw.bookmaker_odds o USING (run_ds, fixture_id, market)
+  GROUP BY 1, 2
 )
 SELECT ch.fixture_id, ch.market, ch.probability, ch.n_models, ch.scored,
        ch.home, ch.away,
        f.home_team_fulltime_goal AS hg, f.away_team_fulltime_goal AS ag,
        json_agg(json_build_object('id', od.bookmaker_id, 'odds', od.odds, 'p', od.fair_prob)) AS books
-FROM ch
+FROM paired p
+JOIN raw.engine_market_chances ch USING (run_ds, fixture_id, market)
+JOIN raw.bookmaker_odds od USING (run_ds, fixture_id, market)
 JOIN raw.fact_fixtures f ON f.fixture_id = ch.fixture_id AND f.is_played
-JOIN od ON od.fixture_id = ch.fixture_id AND od.market = ch.market
 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
 """
 
