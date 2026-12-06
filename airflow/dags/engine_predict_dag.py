@@ -152,6 +152,15 @@ def engine_predict_dag():
         **ENGINE_OPERATOR_KWARGS,
     )
 
+    # D170: bookmaker prices next to our chances, to test whether the engine
+    # beats the market. Reads the consensus export; needs the API-Football key.
+    capture_odds = DockerOperator(
+        task_id="capture_odds",
+        command=["python", "-m", "engine.eval.bookmaker_odds", "capture", "--run-ds", "{{ ds }}"],
+        **{**ENGINE_OPERATOR_KWARGS,
+           "environment": {**DB_ENV, "API_KEY": os.getenv("API_KEY"), "API_URL": os.getenv("API_URL")}},
+    )
+
     verify_daily_shortlists = DockerOperator(
         task_id="verify_daily_shortlists",
         command=["python", "-m", "engine.eval.validate_daily_shortlists",
@@ -181,6 +190,7 @@ def engine_predict_dag():
     # rule a failed model would mark it upstream_failed and skip consensus.
     # It reads the models' raw.model_runs markers instead.
     wait_for_dbt_refresh >> gate >> consensus >> verify_daily_shortlists
+    consensus >> capture_odds
 
 
 engine_predict_dag()
