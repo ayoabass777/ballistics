@@ -31,6 +31,7 @@ from engine.eval.bayesian_streaks import (
     apply_streak_boost,
     compute_beliefs,
     compute_league_base_rates,
+    summarise_longrun,
 )
 from engine.eval.calibration_maps import (
     DC_MARKET_KEYS,
@@ -58,6 +59,8 @@ RECORD_FLOOR_BAYESIAN = 0.60
 RECORD_FLOOR_POISSON = 0.55
 RECORD_FLOOR_MISMATCH = 0.60
 RECORD_FLOOR_DC = 0.55
+# "longrun" (D167, live) or "legacy" (league-base centre, strength 15) for comparisons.
+BAYESIAN_PRIOR = "longrun"
 
 MODELS = ("bayesian", "mismatch", "dixon_coles")   # Poisson retired 2026-10-11
 DC_BOUNDS_1_4_MARKET = "Match Goals 1-4"
@@ -236,6 +239,29 @@ def _load_base_rates_before(conn, cutoff_dt, context: str) -> pd.DataFrame:
     """, conn, params={"context": context, "cutoff": cutoff_dt})
 
 
+def _load_longrun_before(conn, cutoff_dt, context: str, team_ids) -> pd.DataFrame:
+    """D167 long-run counts at the cutoff: the team's same-league matches from
+    seasons BEFORE the season in progress at the cutoff (leak-free mirror of the
+    live `NOT is_current` history)."""
+    df = pd.read_sql(f"""
+        {_SEASON_AT_CUTOFF_CTE}
+        SELECT dl.league_name || ' (' || dc.country_name || ')' AS league,
+               e.team_id, e.event_name, e.event_flag, e.kickoff_utc, e.fixture_id
+        FROM {EVENTS_TABLE} e
+        JOIN dim.dim_league_seasons dls ON dls.league_season_id = e.league_season_id
+        JOIN ls_at_cutoff la ON la.league_id = dls.league_id
+                            AND la.league_season_id <> e.league_season_id
+        JOIN dim.dim_leagues dl ON dl.league_id = dls.league_id
+        JOIN dim.dim_countries dc ON dc.country_id = dl.country_id
+        WHERE e.h2h_context_scope = %(context)s
+          AND e.kickoff_utc < %(cutoff)s
+          AND e.kickoff_utc >= %(cutoff)s - interval '4 years'
+          AND e.team_id = ANY(%(team_ids)s)
+    """, conn, params={"context": context, "cutoff": cutoff_dt,
+                       "team_ids": [int(t) for t in team_ids]})
+    return summarise_longrun(df, context)
+
+
 def _load_league_map(conn) -> dict:
     """api_league_id -> league_name for leagues with played history."""
     league_map_df = pd.read_sql(f"""
@@ -393,7 +419,11 @@ def _bayesian_fold(conn, test_fixtures: pd.DataFrame, cutoff_dt) -> list[dict]:
             idx_by_ctx[ctx] = {}
             continue
         base_rates = _load_base_rates_before(conn, cutoff_dt, ctx)
-        beliefs = compute_beliefs(event_df, base_rates, context=ctx)
+        longrun = (None if BAYESIAN_PRIOR == "legacy"
+                   else _load_longrun_before(conn, cutoff_dt, ctx, all_fh_ids))
+        beliefs = compute_beliefs(
+            event_df, base_rates, context=ctx, longrun=longrun,
+            prior_strength=PRIOR_STRENGTH if BAYESIAN_PRIOR == "legacy" else None)
         idx_by_ctx[ctx] = _index_latest_by_event(beliefs)
 
     for _, fix in test_fixtures.iterrows():
@@ -1318,9 +1348,14 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=str, default=None)
     parser.add_argument("--dump-raw", type=str, default=None,
                         help="Write every raw walk-forward prediction to this JSON path")
+    parser.add_argument("--bayesian-prior", choices=["longrun", "legacy"], default="longrun",
+                        help="Bayesian prior to backtest (legacy = pre-D167 league-base prior)")
     parser.add_argument("--no-save-maps", action="store_true",
                         help="Skip writing calibration_maps.json for live use")
     args = parser.parse_args()
+    BAYESIAN_PRIOR = args.bayesian_prior   # module global read by _bayesian_fold
+    if BAYESIAN_PRIOR == "legacy" and not args.no_save_maps:
+        parser.error("--bayesian-prior legacy is for comparison only; add --no-save-maps")
 
     report = run_walk_forward(months=args.months, fold_days=args.fold_days,
                               cal_frac=args.cal_frac, dump_raw=args.dump_raw)

@@ -61,7 +61,10 @@ def build_rows(output: dict) -> list[tuple[int, dict]]:
     from engine.api.match_detail import engine_sections, index_export
     from engine.api.discover import snapshot
     index = index_export(output)
-    return [(fid, {**engine_sections(f, index), "discovery": snapshot(f)})
+    # D168: the consensus Discover variant is stored beside the public one and
+    # served to owner accounts only (engine/api/discover.py, variant=consensus).
+    return [(fid, {**engine_sections(f, index), "discovery": snapshot(f),
+                   "discovery_consensus": snapshot(f, suffix="_consensus")})
             for fid, f in index["fixtures"].items()]
 
 

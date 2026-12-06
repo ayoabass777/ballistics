@@ -42,8 +42,41 @@ EVENTS_TABLE = "raw.engine_head_to_head_events"
 H2H_TABLE = "raw.engine_head_to_head"
 from engine.eval.db import FIXTURES_TABLE  # noqa: E402  (warehouse team ids)
 
-PRIOR_STRENGTH = 15.0
+PRIOR_STRENGTH = 15.0   # legacy single strength; still accepted as an explicit override
 MIN_MATCHES = 3
+
+# D167 (2026-12-06): long-run prior. A team's season record is pulled toward its
+# OWN long-run rate (previous same-league matches, itself shrunk to the league
+# base) instead of the plain league base, with a per-event prior strength.
+# 72k fixtures since 2022-07 (engine/eval/diagnostics/longrun_prior.py): only
+# 19-46% of a season gap from the league carries into the next match, ~70% when
+# the team's previous season agrees strongly and ~0-20% when it disagrees, in
+# all 11 events tested. Best strengths with the long-run centre below.
+LONGRUN_WINDOW_ALL = 38      # previous same-league matches used for the long-run rate
+LONGRUN_WINDOW_VENUE = 19    # home-only / away-only contexts
+LONGRUN_SHRINK = 20.0        # pseudo-matches pulling the long-run rate to the league base
+EVENT_PRIOR_STRENGTH = {
+    # results: a season run says a fair amount
+    "win": 20.0, "loss": 20.0, "draw": 20.0, "unbeaten": 20.0, "winless": 20.0,
+    "halftime_win": 20.0,
+    # the team's own goals
+    "score_2goals": 30.0, "concede_2": 30.0,
+    "score_1goal": 45.0, "concede_1": 45.0, "clean_sheet": 45.0, "goalless": 45.0,
+    # match goals: a run says little
+    "Over_2_5": 60.0, "Under_2_5": 60.0, "Over_3_5": 60.0, "Under_3_5": 60.0,
+    "Under_1_5": 60.0, "Over_4_5": 60.0, "Under_4_5": 60.0,
+    "Over_1_5": 90.0, "BTTS": 90.0,
+}
+DEFAULT_EVENT_PRIOR_STRENGTH = 30.0
+
+
+def event_prior_strength(event_name: str) -> float:
+    return EVENT_PRIOR_STRENGTH.get(event_name, DEFAULT_EVENT_PRIOR_STRENGTH)
+
+
+def longrun_centre(base_rate: float, k_prev: float, n_prev: float) -> float:
+    """Team's long-run rate shrunk to the league base; the base when there is no history."""
+    return (k_prev + LONGRUN_SHRINK * base_rate) / (n_prev + LONGRUN_SHRINK)
 
 
 @dataclass
@@ -62,6 +95,10 @@ class BayesianBelief:
     recent_streak: int
     trend: str
     last_event_utc: object = None  # most-recent event in this league; picks current division
+    prior_centre: Optional[float] = None   # D167 long-run centre (None: pre-D167 belief)
+    prior_strength: Optional[float] = None
+    longrun_k: int = 0
+    longrun_n: int = 0
 
 
 def _get_conn():
@@ -108,6 +145,41 @@ def load_event_history(conn, team_id: Optional[int] = None,
     return pd.read_sql(sql, conn, params=params)
 
 
+def load_longrun_counts(conn, team_ids, context: str = "all") -> pd.DataFrame:
+    """D167: per (team, league, event) counts over the team's previous same-league
+    matches before the current season (last LONGRUN_WINDOW_* of them)."""
+    if not team_ids:
+        return pd.DataFrame(columns=["team_id", "league", "event_name", "k_prev", "n_prev"])
+    sql = f"""
+        SELECT
+            dl.league_name || ' (' || dc.country_name || ')' AS league,
+            e.team_id, e.event_name, e.event_flag, e.kickoff_utc, e.fixture_id
+        FROM {EVENTS_TABLE} e
+        JOIN dim.dim_league_seasons dls ON dls.league_season_id = e.league_season_id
+        JOIN dim.dim_leagues dl ON dl.league_id = dls.league_id
+        JOIN dim.dim_countries dc ON dc.country_id = dl.country_id
+        WHERE e.h2h_context_scope = %(context)s
+          AND NOT e.is_current
+          AND e.team_id = ANY(%(team_ids)s)
+          AND e.kickoff_utc >= now() - interval '4 years'
+    """
+    df = pd.read_sql(sql, conn, params={"context": context, "team_ids": list(map(int, team_ids))})
+    return summarise_longrun(df, context)
+
+
+def summarise_longrun(df: pd.DataFrame, context: str) -> pd.DataFrame:
+    """Last LONGRUN_WINDOW_* flagged matches per (team, league, event) -> k_prev, n_prev."""
+    cols = ["team_id", "league", "event_name", "k_prev", "n_prev"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    window = LONGRUN_WINDOW_ALL if context == "all" else LONGRUN_WINDOW_VENUE
+    df = df[df["event_flag"].notna()].sort_values(["kickoff_utc", "fixture_id"])
+    tail = df.groupby(["team_id", "league", "event_name"]).tail(window)
+    out = (tail.groupby(["team_id", "league", "event_name"])["event_flag"]
+           .agg(k_prev=lambda x: float(np.sum(x.astype(float))), n_prev="count").reset_index())
+    return out[cols]
+
+
 def compute_league_base_rates(conn, context: str = "all",
                               current_season_only: bool = True) -> pd.DataFrame:
     season_filter = "AND e.is_current" if current_season_only else ""
@@ -130,13 +202,23 @@ def compute_league_base_rates(conn, context: str = "all",
 def compute_beliefs(
     event_df: pd.DataFrame,
     base_rates: pd.DataFrame,
-    prior_strength: float = PRIOR_STRENGTH,
+    prior_strength: Optional[float] = None,
     context: str = "all",
+    longrun: Optional[pd.DataFrame] = None,
 ) -> list[BayesianBelief]:
+    """Beta-Binomial beliefs. D167: prior centred on the team's long-run rate
+    (`longrun` counts; league base when absent) with a per-event strength.
+    An explicit `prior_strength` overrides the per-event strengths."""
     rate_lookup = {
         (r["league"], r["event_name"]): r["base_rate"]
         for _, r in base_rates.iterrows()
     }
+    longrun_lookup = {}
+    if longrun is not None and not longrun.empty:
+        longrun_lookup = {
+            (int(r["team_id"]), r["league"], r["event_name"]): (float(r["k_prev"]), int(r["n_prev"]))
+            for _, r in longrun.iterrows()
+        }
 
     beliefs = []
     for (team_id, team_name, league, event_name), grp in event_df.groupby(
@@ -148,8 +230,12 @@ def compute_beliefs(
             continue
 
         base_rate = rate_lookup.get((league, event_name), 0.5)
-        alpha_prior = prior_strength * base_rate
-        beta_prior = prior_strength * (1 - base_rate)
+        k_prev, n_prev = longrun_lookup.get((int(team_id), league, event_name), (0.0, 0))
+        centre = longrun_centre(base_rate, k_prev, n_prev)
+        strength = (float(prior_strength) if prior_strength is not None
+                    else event_prior_strength(str(event_name)))
+        alpha_prior = strength * centre
+        beta_prior = strength * (1 - centre)
 
         flags = grp["event_flag"].values.astype(float)
         k = int(flags.sum())
@@ -198,6 +284,10 @@ def compute_beliefs(
             recent_streak=streak,
             trend=trend,
             last_event_utc=last_event,
+            prior_centre=round(centre, 4),
+            prior_strength=strength,
+            longrun_k=int(round(k_prev)),
+            longrun_n=int(n_prev),
         ))
 
     return beliefs
@@ -265,6 +355,11 @@ from engine.eval.calibration_maps import apply_points, load_points
 _BAYESIAN_POINTS = load_points("bayesian")
 
 
+def calibration_floor() -> float:
+    """Lowest raw posterior the Bayesian map covers; below it the map clamps."""
+    return _BAYESIAN_POINTS[0][0] if _BAYESIAN_POINTS else CALIBRATION_MAP[0][0]
+
+
 def calibrate_posterior(raw: float) -> float:
     """Recalibrate a raw posterior using the fitted walk-forward map.
 
@@ -286,7 +381,7 @@ def calibrate_posterior(raw: float) -> float:
 
 def get_upcoming_beliefs(
     conn, days: int = 7, context: str = "all",
-    prior_strength: float = PRIOR_STRENGTH,
+    prior_strength: Optional[float] = None,
 ) -> pd.DataFrame:
     """Compute beliefs for teams with upcoming unplayed fixtures."""
     today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -314,7 +409,9 @@ def get_upcoming_beliefs(
     event_df = event_df[event_df["team_id"].isin(h2h_ids)]
 
     base_rates = compute_league_base_rates(conn, context=context)
-    beliefs = compute_beliefs(event_df, base_rates, prior_strength, context=context)
+    longrun = load_longrun_counts(conn, h2h_ids, context=context)
+    beliefs = compute_beliefs(event_df, base_rates, prior_strength, context=context,
+                              longrun=longrun)
     return beliefs_to_df(beliefs)
 
 
@@ -335,15 +432,19 @@ def _index_latest_by_event(beliefs: list[BayesianBelief]) -> dict[int, dict[str,
     return idx
 
 
-def _cached_beliefs(event_df, base_rates, prior_strength, context):
+def _cached_beliefs(event_df, base_rates, prior_strength, context, longrun=None):
     result = []
+    longrun = longrun if longrun is not None else summarise_longrun(None, context)
     base_rates = base_rates.sort_values(['league', 'event_name']).reset_index(drop=True)
     league_hashes = {league: digest(rows) for league, rows in base_rates.groupby('league')}
     for team_id, history in event_df.groupby('team_id', sort=True):
         rates = base_rates[base_rates['league'].isin(history['league'].unique())]
+        team_longrun = longrun[longrun['team_id'] == team_id].reset_index(drop=True)
         result.extend(cached('bayesian.team.' + context, int(team_id),
-            {'history': history, 'base_rates': {league: league_hashes.get(league) for league in history['league'].unique()}, 'prior_strength': prior_strength},
-            lambda: compute_beliefs(history, rates, prior_strength, context=context),
+            {'history': history, 'base_rates': {league: league_hashes.get(league) for league in history['league'].unique()},
+             'prior_strength': prior_strength, 'prior': 'D167', 'longrun': team_longrun},
+            lambda: compute_beliefs(history, rates, prior_strength, context=context,
+                                    longrun=team_longrun),
             encode=lambda values: [asdict(b) for b in values],
             decode=lambda values: [BayesianBelief(**b) for b in values]))
     return result
@@ -391,6 +492,10 @@ def _fixture_beliefs(fix, idx_by_ctx, include_below_threshold):
                     "posterior_calibrated": calibrated,
                     "boost": round(boosted - calibrated, 4) if boosted > calibrated else 0,
                     "base_rate": b.league_base_rate,
+                    "prior_centre": b.prior_centre,
+                    "prior_strength": b.prior_strength,
+                    "longrun_k": b.longrun_k,
+                    "longrun_n": b.longrun_n,
                     "alpha": b.alpha,
                     "beta": b.beta,
                     "n": b.n_matches,
@@ -412,7 +517,7 @@ def _fixture_beliefs(fix, idx_by_ctx, include_below_threshold):
 
 def get_fixture_beliefs(
     conn, days: int = 7,
-    prior_strength: float = PRIOR_STRENGTH,
+    prior_strength: Optional[float] = None,
     include_below_threshold: bool = False,
 ) -> dict[int, dict]:
     """Return Bayesian beliefs keyed by fixture_id for combined predictor.
@@ -468,14 +573,16 @@ def get_fixture_beliefs(
     idx_by_ctx: dict[str, dict[int, dict[str, BayesianBelief]]] = {}
     base_rates_all = compute_league_base_rates(conn, context="all")
     idx_by_ctx["all"] = _index_latest_by_event(_cached_beliefs(
-        all_event_df, base_rates_all, prior_strength, context="all"))
+        all_event_df, base_rates_all, prior_strength, context="all",
+        longrun=load_longrun_counts(conn, h2h_team_ids, context="all")))
 
     for ctx in ("home", "away"):
         event_df = load_event_history(conn, context=ctx)
         event_df = event_df[event_df["team_id"].isin(h2h_team_ids)]
         base_rates = compute_league_base_rates(conn, context=ctx)
         idx_by_ctx[ctx] = _index_latest_by_event(_cached_beliefs(
-            event_df, base_rates, prior_strength, context=ctx))
+            event_df, base_rates, prior_strength, context=ctx,
+            longrun=load_longrun_counts(conn, h2h_team_ids, context=ctx)))
 
     result = {}
     for _, fix in fixtures.iterrows():
@@ -502,7 +609,7 @@ def print_beliefs(df: pd.DataFrame, event_filter: Optional[str] = None) -> None:
 
     print(f"\n{'='*100}")
     print(f"  BAYESIAN STREAK BELIEFS  ({len(df)} team-events)  — current season only")
-    print(f"  Prior strength: {PRIOR_STRENGTH} | posterior = (a0 + k) / (a0 + b0 + n)")
+    print("  Prior: team long-run rate (D167), per-event strength | posterior = (a0 + k) / (a0 + b0 + n)")
     print(f"{'='*100}")
 
     for league in sorted(df["league"].unique()):
@@ -541,7 +648,10 @@ def run(
         else:
             event_df = load_event_history(conn, team_id=team_id, context=context)
             base_rates = compute_league_base_rates(conn, context=context)
-            beliefs = compute_beliefs(event_df, base_rates, context=context)
+            longrun = load_longrun_counts(
+                conn, set(event_df["team_id"].astype(int)), context=context)
+            beliefs = compute_beliefs(event_df, base_rates, context=context,
+                                      longrun=longrun)
             df = beliefs_to_df(beliefs)
 
         print_beliefs(df, event_filter=event_filter)

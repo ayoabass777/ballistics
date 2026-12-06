@@ -1,4 +1,5 @@
 """D129: per-(league, event, context) pattern prior from team spread."""
+from engine.eval.bayesian_streaks import event_prior_strength
 from engine.eval.consensus_slips import (
     PATTERN_PRIOR_CAP, PATTERN_PRIOR_FLOOR, DISCOVER_PATTERN_PRIOR_MATCHES,
     discover_candidates, pattern_prior_matches)
@@ -33,4 +34,5 @@ def test_candidates_use_the_prior_and_fall_back():
     assert c["prior_matches"] == 30
     assert abs(c["score"] - ((9 + 30 * 0.4) / 40 - 0.4)) < 1e-9
     (d,) = [c for c in discover_candidates(fx, None, None, {}) if c["list"] == "patterns"]
-    assert d["prior_matches"] == DISCOVER_PATTERN_PRIOR_MATCHES
+    # D167: never weaker than the engine's event strength (win: 20 > fallback 15)
+    assert d["prior_matches"] == max(DISCOVER_PATTERN_PRIOR_MATCHES, event_prior_strength("win")) == 20

@@ -238,6 +238,17 @@ def fit_league_dc(matches: pd.DataFrame, ref_time, xi: float = XI) -> dict | Non
 
 # ── prediction ──────────────────────────────────────────────────────────────
 
+def matrix_from_rates(lam: float, muv: float, rho: float = 0.0) -> np.ndarray:
+    """Dixon-Coles scoreline matrix from the two goal rates and rho."""
+    goals = np.arange(MAX_GOALS + 1)
+    P = np.outer(poisson_dist.pmf(goals, lam), poisson_dist.pmf(goals, muv))
+    P[0, 0] *= max(1.0 - lam * muv * rho, 1e-10)
+    P[0, 1] *= 1.0 + lam * rho
+    P[1, 0] *= 1.0 + muv * rho
+    P[1, 1] *= 1.0 - rho
+    return P / P.sum()
+
+
 def score_matrix(params: dict, home_id, away_id) -> tuple[np.ndarray, float, float] | None:
     """P[i, j] = P(home scores i, away scores j). None if a team is unknown."""
     att, deff = params["attack"], params["defence"]
@@ -245,17 +256,7 @@ def score_matrix(params: dict, home_id, away_id) -> tuple[np.ndarray, float, flo
         return None
     lam = np.exp(params["mu"] + params["home_adv"] + att[home_id] + deff[away_id])
     muv = np.exp(params["mu"] + att[away_id] + deff[home_id])
-
-    goals = np.arange(MAX_GOALS + 1)
-    P = np.outer(poisson_dist.pmf(goals, lam), poisson_dist.pmf(goals, muv))
-
-    rho = params["rho"]
-    P[0, 0] *= max(1.0 - lam * muv * rho, 1e-10)
-    P[0, 1] *= 1.0 + lam * rho
-    P[1, 0] *= 1.0 + muv * rho
-    P[1, 1] *= 1.0 - rho
-    P /= P.sum()
-    return P, float(lam), float(muv)
+    return matrix_from_rates(lam, muv, params["rho"]), float(lam), float(muv)
 
 
 def fixture_markets(params: dict, home_id, away_id,
@@ -265,7 +266,12 @@ def fixture_markets(params: dict, home_id, away_id,
     if out is None:
         return None
     P, lam, muv = out
+    return {"markets": markets_from_matrix(P, home_name, away_name),
+            "lambda_home": lam, "lambda_away": muv, "rho": float(params["rho"])}
 
+
+def markets_from_matrix(P: np.ndarray, home_name: str, away_name: str) -> dict[str, float]:
+    """Raw probability of every engine market from a scoreline matrix."""
     ii, jj = np.indices(P.shape)
     total = ii + jj
     markets = {
@@ -283,7 +289,23 @@ def fixture_markets(params: dict, home_id, away_id,
         f"{home_name} Win": float(P[ii > jj].sum()),
         f"{away_name} Win": float(P[jj > ii].sum()),
     }
-    return {"markets": markets, "lambda_home": lam, "lambda_away": muv}
+    return markets
+
+
+def calibrated_markets(lam: float, muv: float, rho: float,
+                       home_name: str, away_name: str) -> dict[str, float]:
+    """D168: calibrated probability of every DC market (global maps) plus each
+    side's Double Chance (1 - calibrated opponent Win), for consensus Discover."""
+    raw = markets_from_matrix(matrix_from_rates(lam, muv, rho), home_name, away_name)
+    out = {}
+    for m, p in raw.items():
+        # Maps are fitted on recorded picks only (raw ~0.6+); below a map's
+        # first point it would clamp up, so keep the raw chance there.
+        points = _points_for_market(m)[0]
+        out[m] = p if points and p < points[0][0] else _calibrate(p, m)
+    out[f"{home_name} Double Chance"] = 1.0 - out[f"{away_name} Win"]
+    out[f"{away_name} Double Chance"] = 1.0 - out[f"{home_name} Win"]
+    return out
 
 
 # ── live prediction over upcoming fixtures ──────────────────────────────────
@@ -328,6 +350,7 @@ def _fixture_dc(params, row, api_league_id, threshold):
                 if league_adjustment else 0.0
             ),
             "lambda_home": round(fm["lambda_home"], 2),
+            "rho": round(fm["rho"], 4),   # D168: lets consensus Discover price every market
             "lambda_away": round(fm["lambda_away"], 2),
         })
 

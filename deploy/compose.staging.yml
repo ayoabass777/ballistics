@@ -211,6 +211,8 @@ services:
       BALLISTICS_API_BASE_URL: http://research-api:8001
       FORECAST_API_BASE_URL: http://research-api:8001
       BETA_INVITE_API_KEY: ${BETA_INVITE_API_KEY}
+      # D168: Clerk user ids that see owner-only previews (consensus Discover).
+      OWNER_USER_IDS: ${OWNER_USER_IDS:-}
     depends_on: [account-api, research-api]
     networks: [ballistics]
 

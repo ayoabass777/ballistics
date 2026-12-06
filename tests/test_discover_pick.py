@@ -7,10 +7,28 @@ from engine.eval.consensus_slips import (
     league_big_dogs_trusted,
     wilson_lower,
     attach_discover_picks,
+    discover_candidates,
     elo_group_win_rate,
     league_win_rate,
     DISCOVER_GOALS_WEIGHT,
+    STANDOUT_MIN_SCORE,
 )
+
+
+@pytest.fixture(autouse=True)
+def _consensus_inputs(monkeypatch):
+    """D168: DC chances come from the fixture's `_dc` dict (no runtime maps) and
+    every Bayesian posterior in these tests is inside the calibration map."""
+    monkeypatch.setattr("engine.eval.consensus_slips._dc_consensus_probs",
+                        lambda fx, rates: dict(fx.get("_dc") or {}))
+    monkeypatch.setattr("engine.eval.consensus_slips.calibration_floor", lambda: 0.6)
+
+
+def belief(team, event, prob, k=9, n=10, base=0.4, side="home", comparison="well_above"):
+    """A primary Bayesian row: a team record and the model's calibrated chance."""
+    return {"team": team, "event": event, "context": side, "side": side, "k": k, "n": n,
+            "base_rate": base, "league_comparison": comparison, "primary": True,
+            "posterior_raw": prob, "posterior_calibrated": prob}
 
 LG = "Czech Liga (Czech-Republic)"
 RATES = {(LG, "win", "all"): {"rate": 0.394, "rows": 288},
@@ -56,36 +74,73 @@ def test_league_win_rate_falls_back_to_all_games():
 
 
 def test_strength_beats_goals_when_its_gap_is_larger():
-    fx = fixture(dixon_coles=[{"market": "Slavia Praha Over 1.5", "probability": 0.72,
-                               "league_gap": 0.312, "league_comparison": "well_above"}])
+    rates = {**RATES, (LG, "win", "away"): {"rate": 0.30, "rows": 144},
+             (LG, "score_2goals", "away"): {"rate": 0.40, "rows": 144}}
+    fx = fixture(_dc={"Slavia Praha Win": 0.80, "Slavia Praha Over 1.5": 0.72},
+                 bayesian=[belief("Slavia Praha", "score_2goals", 0.68, side="away")])
     short = [{"fixture_id": 1, "favourite": "Slavia Praha", "underdog": "Zlin",
               "elo_gap": 501}]
-    attach_discover_picks([fx], short, GROUP, RATES)
+    attach_discover_picks([fx], short, GROUP, rates)
     pick = fx["discover_pick"]
-    # scored on the Czech Liga's own record (lower bound 0.75), not the pooled 0.753
-    assert pick["list"] == "strength" and pick["score"] == pytest.approx(0.75 - 0.394)
+    # D168: DC alone prices the favourite's Win here; one model is not a consensus,
+    # so strength keeps its league-record score but cannot be the standout.
+    assert pick["list"] == "goals" and pick["market"] == "Slavia Praha Over 1.5"
+    assert pick["score"] == pytest.approx((0.72 + 0.68) / 2 - 0.40)
+    assert pick["consensus"]["models"] == {"bayesian": 0.68, "dixon_coles": 0.72}
     assert short[0]["league_big_dog_matches"] == 200 and short[0]["league_record_ok"]
+    assert short[0]["discover_score"] == pytest.approx(0.75 - 0.30, abs=1e-4)
+
+    # A second model on the Win makes strength a consensus item; it now leads.
+    fx = fixture(_dc={"Slavia Praha Win": 0.80, "Slavia Praha Over 1.5": 0.72},
+                 bayesian=[belief("Slavia Praha", "score_2goals", 0.68, side="away"),
+                           belief("Slavia Praha", "win", 0.70, side="away")])
+    short = [{"fixture_id": 1, "favourite": "Slavia Praha", "underdog": "Zlin",
+              "elo_gap": 501}]
+    attach_discover_picks([fx], short, GROUP, rates)
+    pick = fx["discover_pick"]
+    assert pick["list"] == "strength" and pick["score"] == pytest.approx(0.75 - 0.30)
     assert pick["big_dog"] == "Slavia Praha"
-    assert pick["runner_up"] == {"list": "goals", "score": round(0.312 * DISCOVER_GOALS_WEIGHT, 4)}
+    assert pick["runner_up"]["score"] == pytest.approx(0.75 - 0.30, abs=1e-4)  # the win record, same market
     assert short[0]["discover_score"] == pick["score"]
-    assert short[0]["league_win_context"] == "all"
+    assert short[0]["league_win_context"] == "away"
 
 
 def test_small_pattern_samples_are_shrunk_below_larger_records():
     fx = fixture(bayesian=[pattern("Zlin", "winless", 9, 9, 0.6056),
                            pattern("Zlin", "concede_1", 28, 30, 0.60)])
+    cands = {c["event"]: c for c in discover_candidates(fx, None, None, RATES)}
+    # D167 strengths: winless 20 -> 9/9 raw +39 to +12.2; concede_1 45 -> 28/30 raw +33 to +13.3
+    assert cands["concede_1"]["score"] == pytest.approx((28 + 45 * 0.60) / 75 - 0.60, abs=1e-4)
+    assert cands["winless"]["score"] == pytest.approx((9 + 20 * 0.6056) / 29 - 0.6056, abs=1e-4)
+    assert cands["concede_1"]["score"] > cands["winless"]["score"]
     attach_discover_picks([fx], [], None, RATES)
-    # 15-match prior: 9/9 raw gap +39 → +14.8; 28/30 raw +33 → +22.2
-    assert fx["discover_pick"]["event"] == "concede_1"
-    assert fx["discover_pick"]["score"] == pytest.approx((28 + 9) / 45 - 0.60, abs=1e-4)
+    assert fx["discover_pick"] is None          # no model prices these markets: section only
+
+
+def test_long_run_centre_moves_the_pattern_score():
+    """D167: the same 14/16 season record scores higher for a team whose earlier
+    record agrees, lower for one whose earlier record says the opposite."""
+    def score(centre):
+        row = dict(pattern("Zlin", "win", 14, 16, 0.40), prior_centre=centre)
+        return discover_candidates(fixture(bayesian=[row]), None, None, RATES)[0]
+    avg, strong, weak = score(0.40), score(0.55), score(0.32)
+    assert strong["score"] > avg["score"] > weak["score"]
+    assert strong["score"] == pytest.approx((14 + 20 * 0.55) / 36 - 0.40, abs=1e-4)
+    assert strong["prior_centre"] == 0.55
+    no_centre = discover_candidates(fixture(bayesian=[pattern("Zlin", "win", 14, 16, 0.40)]), None, None, RATES)[0]
+    assert no_centre["score"] == avg["score"]   # rows without a centre fall back to the base
 
 
 def test_mirror_tie_goes_to_the_favourite():
-    fx = fixture(bayesian=[pattern("Zlin", "winless", 9, 9, 0.59),
-                           pattern("Slavia Praha", "unbeaten", 9, 9, 0.59)],
+    rates = {**RATES, (LG, "unbeaten", "away"): {"rate": 0.60, "rows": 144}}
+    fx = fixture(_dc={"Slavia Praha Double Chance": 0.85},
+                 bayesian=[belief("Zlin", "winless", 0.90, 18, 18, 0.59),
+                           belief("Slavia Praha", "unbeaten", 0.90, 18, 18, 0.59, side="away")],
                  mismatch=[{"market": "Slavia Praha Win", "gap": 501}])
-    attach_discover_picks([fx], [], None, RATES)
+    attach_discover_picks([fx], [], None, rates)
+    # Both records mean "Slavia Praha Double Chance": same consensus score.
     assert fx["discover_pick"]["team"] == "Slavia Praha"
+    assert fx["discover_pick"]["score"] == pytest.approx(0.875 - 0.60)
 
 
 def test_ineligible_rows_are_skipped_and_no_standout_gives_no_card():
@@ -156,11 +211,15 @@ def test_shortlist_drops_untrusted_leagues_only_when_record_is_loaded():
     assert len(_build_elo_gap_shortlist(fixtures, vol)) == 2   # no record → old rule
 
 
-def test_historical_pattern_does_not_need_prediction_display_gate():
-    fx = fixture(bayesian=[pattern("Zlin", "score_2plus", 7, 7, 0.4, eligible=False)])
+def test_pattern_without_a_market_is_section_only():
+    """D168: an event no model prices as a market (draw, clean sheet, ...) keeps
+    its record score for the Patterns section but is never the standout."""
+    fx = fixture(bayesian=[pattern("Zlin", "score_2plus", 14, 14, 0.4, eligible=False)])
     attach_discover_picks([fx], [], None, RATES)
-    assert fx["discover_pick"]["event"] == "score_2plus"
-    assert fx["discover_pick"]["score"] == pytest.approx(0.6 * 7 / 22, abs=1e-4)
+    assert fx["discover_pick"] is None
+    sec = fx["discover_sections"]["patterns"]
+    assert sec["event"] == "score_2plus" and not sec["standout_eligible"]
+    assert sec["score"] == pytest.approx(0.6 * 7 / 22, abs=1e-4)
 
 
 def test_historical_pattern_still_requires_sample_and_baseline():
@@ -171,10 +230,13 @@ def test_historical_pattern_still_requires_sample_and_baseline():
 
 
 @pytest.mark.parametrize("section", ["strength", "goals", "patterns"])
-@pytest.mark.parametrize("score,qualifies", [(0.14999, False), (0.15, True), (0.15001, True)])
-def test_standout_cutoff_is_inclusive_before_rounding(monkeypatch, section, score, qualifies):
+@pytest.mark.parametrize("delta,qualifies", [(-1e-5, False), (0.0, True), (1e-5, True)])
+def test_standout_cutoff_is_inclusive_before_rounding(monkeypatch, section, delta, qualifies):
+    score = STANDOUT_MIN_SCORE + delta
     monkeypatch.setattr("engine.eval.consensus_slips.discover_candidates",
-                        lambda *args, **kw: [{"list": section, "score": score}])
+                        lambda *args, **kw: [{"list": section, "score": score,
+                                              "standout_eligible": True,
+                                              "consensus": {"probability": 0.8}}])
     fixtures = [fixture(fixture_id=i) for i in range(7)]
     attach_discover_picks(fixtures, [], None, RATES)
     # Seven qualifying fixtures in the same section are all retained: no quota/cap.
@@ -241,20 +303,29 @@ def test_state_round_trip(tmp_path):
 
 
 def test_goals_standout_needs_seventy_percent():
-    fx = fixture(dixon_coles=[
-        {"market": "Kryvbas KR Over 1.5", "probability": 0.6686, "league_gap": 0.3856,
-         "league_comparison": "well_above"},
-        {"market": "Match Over 1.5", "probability": 0.70, "league_gap": 0.21,
-         "league_comparison": "well_above"}])
-    attach_discover_picks([fx], [], None, RATES)
-    assert fx["discover_pick"]["market"] == "Match Over 1.5"   # 67% row is below the bar
+    rates = {**RATES, (LG, "score_2goals", "away"): {"rate": 0.28, "rows": 144},
+             (LG, "Over_1_5", "all"): {"rate": 0.49, "rows": 288}}
+    fx = fixture(_dc={"Slavia Praha Over 1.5": 0.6686, "Match Over 1.5": 0.70},
+                 bayesian=[belief("Slavia Praha", "score_2goals", 0.6686, side="away",
+                                  comparison="typical"),
+                           belief("Zlin", "Over_1_5", 0.70, comparison="typical"),
+                           belief("Slavia Praha", "Over_1_5", 0.70, side="away",
+                                  comparison="typical")])
+    cands = discover_candidates(fx, None, None, rates)
+    goals = [c["market"] for c in cands if c["list"] == "goals"]
+    assert goals == ["Match Over 1.5"]                  # 67% consensus is below the goals bar
+    attach_discover_picks([fx], [], None, rates)
+    # The team-goals record has the larger gap, but at 67% it is below the
+    # standout chance floor (70%); it stays in the Patterns section.
+    assert fx["discover_pick"]["market"] == "Match Over 1.5"
+    assert fx["discover_sections"]["patterns"]["market"] == "Slavia Praha Over 1.5"
 
 
 def test_strength_standout_not_limited_by_shortlist_cap():
     """A Big dog fixture beyond the 40-row shortlist still gets its strength pick."""
     from engine.eval.consensus_slips import _cap_elo_gap_shortlist
     vol = {("Czech Liga", "Czech-Republic"): {"matches": 500, "upset_rate": 0.2}}
-    fixtures = [fixture(fixture_id=i, home=f"H{i}", away=f"A{i}",
+    fixtures = [fixture(fixture_id=i, home=f"H{i}", away=f"A{i}", _dc={f"A{i} Win": 0.75},
                         kickoff="2030-01-01 12:00:00+00:00",
                         mismatch=[{"market": f"A{i} Win", "probability": 0.8,
                                    "gap": 465 - i * 3}])          # away (D137 -65): last 268, 45th
@@ -263,5 +334,72 @@ def test_strength_standout_not_limited_by_shortlist_cap():
     capped = _cap_elo_gap_shortlist(full, limit=40, per_league_limit=50)
     assert len(full) == 45 and len(capped) == 40
     assert 44 not in {p["fixture_id"] for p in capped}
-    attach_discover_picks(fixtures, full, GROUP, RATES)
+    rates = {**RATES, (LG, "win", "away"): {"rate": 0.30, "rows": 144}}
+    attach_discover_picks(fixtures, full, GROUP, rates)
     assert fixtures[44]["discover_pick"]["list"] == "strength"
+    assert fixtures[44]["discover_pick"]["consensus"]["models"] == {"dixon_coles": 0.75, "mismatch": 0.8}
+
+
+# ── D168: market consensus ──────────────────────────────────────────────
+from engine.eval.consensus_slips import event_market, market_consensus  # noqa: E402
+
+
+def test_event_market_maps_records_to_the_market_they_mean():
+    fx = fixture()
+    assert event_market("loss", "Zlin", fx) == "Slavia Praha Win"
+    assert event_market("winless", "Slavia Praha", fx) == "Zlin Double Chance"
+    assert event_market("concede_1", "Zlin", fx) == "Slavia Praha Over 0.5"
+    assert event_market("score_2goals", "Zlin", fx) == "Zlin Over 1.5"
+    assert event_market("Over_2_5", "Zlin", fx) == "Match Over 2.5"
+    assert event_market("BTTS", "Zlin", fx) == "BTTS Yes"
+    for e in ("draw", "clean_sheet", "goalless", "halftime_win", "Under_1_5", "Over_4_5"):
+        assert event_market(e, "Zlin", fx) is None
+
+
+def test_consensus_averages_models_and_both_sides_of_a_bayesian_market():
+    rates = {(LG, "win", "home"): {"rate": 0.45, "rows": 144}}
+    fx = fixture(_dc={"Zlin Win": 0.50},
+                 bayesian=[belief("Zlin", "win", 0.62),
+                           belief("Slavia Praha", "loss", 0.70, side="away"),
+                           dict(belief("Zlin", "win", 0.99), primary=False)],   # not primary: ignored
+                 mismatch=[{"market": "Zlin Win", "probability": 0.75}])
+    c = market_consensus(fx, rates)["Zlin Win"]
+    assert c["models"] == {"bayesian": 0.66, "dixon_coles": 0.5, "mismatch": 0.75}
+    assert c["probability"] == pytest.approx((0.66 + 0.50 + 0.75) / 3, abs=1e-4)
+    assert c["league_rate"] == 0.45 and c["scored"]
+
+
+def test_consensus_uses_raw_posterior_below_the_calibration_map():
+    """Maps are fitted on recorded picks (raw ~0.6+) and clamp below that."""
+    rates = {(LG, "win", "home"): {"rate": 0.45, "rows": 144}}
+    row = dict(belief("Zlin", "win", 0.6156), posterior_raw=0.30)
+    c = market_consensus(fixture(_dc={"Zlin Win": 0.40}, bayesian=[row]), rates)["Zlin Win"]
+    assert c["models"]["bayesian"] == 0.30
+
+
+def test_one_model_or_thin_league_is_not_scored():
+    thin = {(LG, "win", "home"): {"rate": 0.45, "rows": 10}}
+    fx = fixture(_dc={"Zlin Win": 0.50}, bayesian=[belief("Zlin", "win", 0.62)])
+    assert not market_consensus(fx, thin)["Zlin Win"]["scored"]
+    full = {(LG, "win", "home"): {"rate": 0.45, "rows": 144}}
+    assert not market_consensus(fixture(_dc={"Zlin Win": 0.50}), full)["Zlin Win"]["scored"]
+
+
+def test_record_against_the_market_does_not_carry_its_consensus():
+    """A 1/7 win record is not evidence for a Win, however high the models put it."""
+    rates = {(LG, "win", "away"): {"rate": 0.20, "rows": 144}}
+    fx = fixture(_dc={"Slavia Praha Win": 0.45},
+                 bayesian=[belief("Slavia Praha", "win", 0.45, 1, 7, 0.20, side="away")])
+    attach_discover_picks([fx], [], None, rates)
+    assert fx["discover_pick"] is None
+    assert "patterns" not in fx["discover_sections"]
+
+
+@pytest.mark.parametrize("prob,qualifies", [(0.6999, False), (0.70, True)])
+def test_standout_needs_seventy_percent_consensus(prob, qualifies):
+    """D168: a standout must be likely as well as above its league."""
+    rates = {(LG, "win", "home"): {"rate": 0.35, "rows": 144}}
+    fx = fixture(_dc={"Zlin Win": prob}, bayesian=[belief("Zlin", "win", prob, base=0.35)])
+    attach_discover_picks([fx], [], None, rates)
+    assert (fx["discover_pick"] is not None) is qualifies
+    assert fx["discover_sections"]["patterns"]["market"] == "Zlin Win"   # section either way
