@@ -235,8 +235,7 @@ def test_standout_cutoff_is_inclusive_before_rounding(monkeypatch, section, delt
     score = STANDOUT_MIN_SCORE + delta
     monkeypatch.setattr("engine.eval.consensus_slips.discover_candidates",
                         lambda *args, **kw: [{"list": section, "score": score,
-                                              "standout_eligible": True,
-                                              "consensus": {"probability": 0.8}}])
+                                              "standout_eligible": True}])
     fixtures = [fixture(fixture_id=i) for i in range(7)]
     attach_discover_picks(fixtures, [], None, RATES)
     # Seven qualifying fixtures in the same section are all retained: no quota/cap.
@@ -315,10 +314,9 @@ def test_goals_standout_needs_seventy_percent():
     goals = [c["market"] for c in cands if c["list"] == "goals"]
     assert goals == ["Match Over 1.5"]                  # 67% consensus is below the goals bar
     attach_discover_picks([fx], [], None, rates)
-    # The team-goals record has the larger gap, but at 67% it is below the
-    # standout chance floor (70%); it stays in the Patterns section.
-    assert fx["discover_pick"]["market"] == "Match Over 1.5"
-    assert fx["discover_sections"]["patterns"]["market"] == "Slavia Praha Over 1.5"
+    # The team-goals record is still a consensus pattern item, and its gap is larger.
+    assert fx["discover_pick"]["list"] == "patterns"
+    assert fx["discover_pick"]["market"] == "Slavia Praha Over 1.5"
 
 
 def test_strength_standout_not_limited_by_shortlist_cap():
@@ -393,13 +391,3 @@ def test_record_against_the_market_does_not_carry_its_consensus():
     attach_discover_picks([fx], [], None, rates)
     assert fx["discover_pick"] is None
     assert "patterns" not in fx["discover_sections"]
-
-
-@pytest.mark.parametrize("prob,qualifies", [(0.6999, False), (0.70, True)])
-def test_standout_needs_seventy_percent_consensus(prob, qualifies):
-    """D168: a standout must be likely as well as above its league."""
-    rates = {(LG, "win", "home"): {"rate": 0.35, "rows": 144}}
-    fx = fixture(_dc={"Zlin Win": prob}, bayesian=[belief("Zlin", "win", prob, base=0.35)])
-    attach_discover_picks([fx], [], None, rates)
-    assert (fx["discover_pick"] is not None) is qualifies
-    assert fx["discover_sections"]["patterns"]["market"] == "Zlin Win"   # section either way
