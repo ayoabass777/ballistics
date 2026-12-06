@@ -8,10 +8,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from engine.api.crests import crest_url
 
 KINDS = ('strength', 'goals', 'patterns')
+# D168: "consensus" is served to owner accounts only; the frontend decides who
+# gets it (lib/server/owner.ts) and everyone else gets "default".
+VARIANTS = {'default': 'discovery', 'consensus': 'discovery_consensus'}
 PICK_FIELDS = ('list', 'favourite', 'underdog', 'team', 'event', 'context', 'k', 'n', 'market', 'probability', 'big_dog')
 
 
-def snapshot(f):
+def snapshot(f, suffix=''):
     # Scores remain server-side. Preserve the engine's eligibility and tie choices.
     def pick(p):
         return {k: p.get(k) for k in (*PICK_FIELDS, 'score')} if p else None
@@ -20,8 +23,8 @@ def snapshot(f):
         fixture['kickoff'] = datetime.fromisoformat(str(fixture['kickoff']).replace('Z', '+00:00')).isoformat()
     return {
         'fixture': fixture,
-        'standout': pick(f.get('discover_pick')),
-        'sections': {k: pick(v) for k, v in (f.get('discover_sections') or {}).items() if k in KINDS},
+        'standout': pick(f.get('discover_pick' + suffix)),
+        'sections': {k: pick(v) for k, v in (f.get('discover_sections' + suffix) or {}).items() if k in KINDS},
     }
 
 
@@ -61,7 +64,8 @@ def window(zone, scope, day=None, now=None, end_day=None):
     return max(start, now), end
 
 
-def assemble(rows, *, zone='UTC', scope='week', day=None, end_day=None, leagues=(), now=None):
+def assemble(rows, *, zone='UTC', scope='week', day=None, end_day=None, leagues=(), now=None,
+             variant='default'):
     now = now or datetime.now(timezone.utc)
     start, end = window(zone, scope, day, now, end_day)
     lists = {k: [] for k in ('standouts', *KINDS)}
@@ -69,7 +73,9 @@ def assemble(rows, *, zone='UTC', scope='week', day=None, end_day=None, leagues=
     directory = {}
     missing = 0
     for row in rows:
-        data = row['payload'].get('discovery')
+        data = row['payload'].get(VARIANTS[variant])
+        if data is None and variant != 'default':      # runs before D168: public lists
+            data = row['payload'].get('discovery')
         if data is None:
             missing += 1
             continue
@@ -108,6 +114,7 @@ def assemble(rows, *, zone='UTC', scope='week', day=None, end_day=None, leagues=
 ROW_COLUMNS = """latest.run_ds, latest.finished_at,
                CASE WHEN m.payload IS NOT NULL
                     THEN jsonb_build_object('discovery', m.payload->'discovery',
+                                            'discovery_consensus', m.payload->'discovery_consensus',
                                             'top_goal', m.payload->'goals'->'rows'->0) END AS payload,
                f.fixture_status AS live_status,
                f.home_logo_file_id, f.away_logo_file_id, l.logo_file_id AS league_logo_file_id"""
@@ -115,9 +122,10 @@ ROW_JOINS = """LEFT JOIN raw.fact_fixtures f ON f.fixture_id = m.fixture_id
         LEFT JOIN dim.dim_leagues l ON l.league_id = f.league_id"""
 
 
-def _result(rows, zone, scope, day, end_day, leagues):
+def _result(rows, zone, scope, day, end_day, leagues, variant='default'):
     return {**assemble([r for r in rows if r['payload'] and r['live_status'] == 'NS'],
-                       zone=zone, scope=scope, day=day, end_day=end_day, leagues=leagues),
+                       zone=zone, scope=scope, day=day, end_day=end_day, leagues=leagues,
+                       variant=variant),
             **({'coverage': 'needs_refresh'} if not rows else {}),
             'run_ds': str(rows[0]['run_ds']) if rows else None,
             'run_finished_at': rows[0]['finished_at'].isoformat() if rows else None}
@@ -185,9 +193,12 @@ def _run_rows(cur, run, now):
     return rows
 
 
-def discover_json(cur, zone='UTC', scope='week', day=None, end_day=None, leagues=()):
+def discover_json(cur, zone='UTC', scope='week', day=None, end_day=None, leagues=(),
+                  variant='default'):
     """build_discover's response as JSON bytes, from the per-process cache."""
     window(zone, scope, day, end_day=end_day)          # validate first
+    if variant not in VARIANTS:
+        raise ValueError('Unknown Discover variant')
     cur.execute("SELECT to_regclass('raw.engine_runs') IS NOT NULL AS ready")
     if not cur.fetchone()['ready']:
         return json.dumps(_empty(zone, scope, day, end_day, leagues)).encode()
@@ -195,16 +206,16 @@ def discover_json(cur, zone='UTC', scope='week', day=None, end_day=None, leagues
         WHERE status = 'complete' ORDER BY run_ds DESC LIMIT 1""")
     latest = cur.fetchone()
     if latest is None:
-        return json.dumps(_result([], zone, scope, day, end_day, leagues)).encode()
+        return json.dumps(_result([], zone, scope, day, end_day, leagues, variant)).encode()
     run = (latest['run_ds'], latest['finished_at'])
-    key = (run, zone, scope, day, end_day, tuple(leagues))
+    key = (run, zone, scope, day, end_day, tuple(leagues), variant)
     now = clock.monotonic()
     with _lock:
         hit = _responses.get(key)
         if hit and now - hit[0] < RESPONSE_TTL:
             _responses.move_to_end(key)
             return hit[1]
-    body = json.dumps(_result(_run_rows(cur, run, now), zone, scope, day, end_day, leagues),
+    body = json.dumps(_result(_run_rows(cur, run, now), zone, scope, day, end_day, leagues, variant),
                       separators=(',', ':'), default=str).encode()
     with _lock:
         _responses[key] = (now, body)

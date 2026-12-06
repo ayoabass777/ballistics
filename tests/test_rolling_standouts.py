@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import pytest
-from engine.eval.consensus_slips import STANDOUT_MIN_SCORE, select_rolling_standouts
+from engine.eval.consensus_slips import LEGACY_STANDOUT_MIN_SCORE as STANDOUT_MIN_SCORE, select_rolling_standouts
 
 
 def fx(fid, kickoff, score=.2):

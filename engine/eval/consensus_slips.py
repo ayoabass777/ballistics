@@ -271,8 +271,12 @@ DISCOVER_GOALS_WEIGHT = 1.0  # D128: was 0.76 (D71); the D127 league blend now m
 # above the league rate; the fixture's qualifying market with the biggest gap.
 # Replay Oct 27-Dec 4, every market: 20.6 standouts/day hitting 83%, +20 pts
 # over league; gap-only (+11, any chance) gave 23.8/day at 67%.
-STANDOUT_MIN_SCORE = 0.08  # was 0.15 (D78), inclusive
+STANDOUT_MIN_SCORE = 0.08  # consensus mode; inclusive
 STANDOUT_MIN_PROBABILITY = 0.70
+# D168 ships owner-only (owner, 2026-12-06): everyone else keeps the
+# single-model Discover (D71/D78: biggest single-model gap, bar 0.15).
+LEGACY_STANDOUT_MIN_SCORE = 0.15
+DISCOVER_MODES = ("legacy", "consensus")
 ELO_GAP_BANDS = ((250, 300), (300, 400), (400, None))   # (lower excl., upper incl.)
 ELO_BAND_MIN_MATCHES = 100        # thinner band → fall back to the overall group rate
 # D136 (shadow, not user-facing): Dixon-Coles cross-check on Big dogs. Backtest
@@ -946,7 +950,8 @@ def _consensus_fields(c: dict | None) -> dict:
 def discover_candidates(fixture: dict, strength: dict | None,
                         group: dict | None, rates: dict,
                         goals_min_prob: float = DISCOVER_DC_MIN_PROB,
-                        pattern_priors: dict | None = None) -> list[dict]:
+                        pattern_priors: dict | None = None,
+                        mode: str = "consensus") -> list[dict]:
     """Every Discover-eligible event for one fixture, scored on one scale (D71).
 
     goals_min_prob: 0.70 for standouts (D101), 0.75 for the Goals section (2026-10-17).
@@ -957,6 +962,8 @@ def discover_candidates(fixture: dict, strength: dict | None,
     CONSENSUS_MIN_MODELS models price, keep their single-model score for the
     sections but are not standout_eligible.
     """
+    if mode == "legacy":
+        return _legacy_candidates(fixture, strength, group, rates, goals_min_prob, pattern_priors)
     out = []
     cons = market_consensus(fixture, rates)
     for market, c in cons.items():
@@ -970,21 +977,14 @@ def discover_candidates(fixture: dict, strength: dict | None,
                     "league_comparison": c["league_comparison"],
                     **_consensus_fields(c)})
     for p in fixture.get("bayesian") or []:
-        k, n, base = p.get("k"), p.get("n"), p.get("base_rate")
-        if (not n or k is None or base is None
-                or n < PATTERN_COMPARE_MIN_N
-                or p.get("league_comparison") in _NO_COMPARISON):
-            continue
-        m = (pattern_priors or {}).get(
-            (p.get("league"), p.get("event"), p.get("context") or "all"),
-            DISCOVER_PATTERN_PRIOR_MATCHES)
         # D167: shrink toward the team's long-run rate, at least as hard as the
         # engine does for this event (a season run is mostly luck unless the
         # team's earlier record agrees). Rows without a centre use the base.
-        centre = p.get("prior_centre")
-        centre = float(base) if centre is None else float(centre)
-        m = max(m, event_prior_strength(p.get("event") or ""))
-        shrunk = (k + m * centre) / (n + m)
+        rec = _pattern_record(p, pattern_priors)
+        if rec is None:
+            continue
+        shrunk, m, centre = rec
+        k, n, base = p["k"], p["n"], p["base_rate"]
         market = event_market(p.get("event"), p.get("team"), fixture)
         c = cons.get(market) if market else None
         # The record is the card's evidence, so it must point the same way as
@@ -1022,8 +1022,71 @@ def discover_candidates(fixture: dict, strength: dict | None,
     return out
 
 
+def _pattern_record(p: dict, pattern_priors: dict | None) -> tuple | None:
+    """(shrunk rate, prior matches, centre) for a pattern row, or None if it
+    lacks the sample or league comparison to be a Discover item."""
+    k, n, base = p.get("k"), p.get("n"), p.get("base_rate")
+    if (not n or k is None or base is None or n < PATTERN_COMPARE_MIN_N
+            or p.get("league_comparison") in _NO_COMPARISON):
+        return None
+    m = (pattern_priors or {}).get(
+        (p.get("league"), p.get("event"), p.get("context") or "all"),
+        DISCOVER_PATTERN_PRIOR_MATCHES)
+    centre = p.get("prior_centre")
+    centre = float(base) if centre is None else float(centre)
+    m = max(m, event_prior_strength(p.get("event") or ""))     # D167
+    return (k + m * centre) / (n + m), m, centre
+
+
+def _legacy_candidates(fixture, strength, group, rates, goals_min_prob, pattern_priors):
+    """Pre-D168 single-model Discover items (D71): goals from Dixon-Coles rows,
+    patterns from the team record, strength from the league Big dog record."""
+    out = []
+    for r in fixture.get("dixon_coles") or []:
+        market = r.get("market", "")
+        if (market.endswith(" Win") or r.get("league_gap") is None
+                or (r.get("probability") or 0) < goals_min_prob
+                or r.get("league_comparison") in _NO_COMPARISON):
+            continue
+        out.append({"list": "goals", "standout_eligible": True,
+                    "score": float(r["league_gap"]) * DISCOVER_GOALS_WEIGHT,
+                    "market": market, "probability": r["probability"],
+                    "league_rate": r.get("league_rate"),
+                    "league_comparison": r.get("league_comparison")})
+    for p in fixture.get("bayesian") or []:
+        rec = _pattern_record(p, pattern_priors)
+        if rec is None:
+            continue
+        shrunk, m, centre = rec
+        out.append({"list": "patterns", "standout_eligible": True,
+                    "score": shrunk - float(p["base_rate"]),
+                    "team": p.get("team"), "event": p.get("event"),
+                    "context": p.get("context"), "k": p["k"], "n": p["n"],
+                    "base_rate": p["base_rate"], "shrunk_rate": round(shrunk, 4),
+                    "prior_matches": m, "prior_centre": round(centre, 4),
+                    "league_comparison": p.get("league_comparison")})
+    if strength:
+        rec = elo_league_record(group, fixture.get("league"), fixture.get("country"))
+        league = league_win_rate(fixture, strength.get("favourite"), rates)
+        if big_dog_league_in(group, fixture.get("league"), fixture.get("country")) \
+                and rec and league:
+            group_rate = rec["win_rate_low"]
+            out.append({"list": "strength", "standout_eligible": True,
+                        "score": group_rate - league["rate"],
+                        "favourite": strength.get("favourite"),
+                        "underdog": strength.get("underdog"),
+                        "elo_gap": strength.get("elo_gap"),
+                        "group_win_rate": group_rate,
+                        "group_rate_source": f"league record {rec['won']}/{rec['matches']} (lower bound)",
+                        "league_win_rate": round(league["rate"], 4),
+                        "league_win_context": league["context"]})
+    return out
+
+
 def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
-                          group: dict | None, rates: dict) -> None:
+                          group: dict | None, rates: dict,
+                          mode: str = "consensus", suffix: str = "",
+                          update_shortlist: bool = True) -> None:
     """Pick one Discover card per fixture: the highest score above its league.
 
     Ties go strength > goals > patterns, then to the favourite's side, so a
@@ -1032,14 +1095,17 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
     (consensus-scored, D168) items can be the standout. A shortlisted
     favourite is carried as `big_dog` so any winning card can show the badge.
     """
+    legacy = mode == "legacy"
+    floor = LEGACY_STANDOUT_MIN_SCORE if legacy else STANDOUT_MIN_SCORE
+    min_prob = 0.0 if legacy else STANDOUT_MIN_PROBABILITY
     by_fid = {s["fixture_id"]: s for s in shortlist}
     priors = pattern_prior_matches(analysis)   # D129
     for fixture in analysis:
         strength = by_fid.get(fixture.get("fixture_id"))
         fav = _fixture_favourite(fixture, strength)
         cands = discover_candidates(fixture, strength, group, rates,
-                                    pattern_priors=priors)
-        if strength:
+                                    pattern_priors=priors, mode=mode)
+        if strength and update_shortlist:
             s = next((c for c in cands if c["list"] == "strength"), None)
             rec = elo_league_record(group, fixture.get("league"),
                                     fixture.get("country"))
@@ -1056,24 +1122,24 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
                 league_win_context=s and s["league_win_context"],
                 discover_score=round(s["score"], 4) if s else None)
         ranked = sorted((c for c in cands if c.get("standout_eligible")
-                         and (c.get("consensus") or {}).get("probability", 0)
-                         >= STANDOUT_MIN_PROBABILITY), key=lambda c: (
+                         and (legacy or (c.get("consensus") or {}).get("probability", 0)
+                              >= min_prob)), key=lambda c: (
             c["score"], -_DISCOVER_PRIORITY[c["list"]],
             c.get("team") == fav), reverse=True)
         # Apply the threshold before presentation rounding; tolerate only float noise.
         best = ranked[0] if ranked and (
-            ranked[0]["score"] >= STANDOUT_MIN_SCORE
-            or math.isclose(ranked[0]["score"], STANDOUT_MIN_SCORE,
+            ranked[0]["score"] >= floor
+            or math.isclose(ranked[0]["score"], floor,
                             rel_tol=0, abs_tol=1e-12)) else None
-        fixture["discover_pick"] = best and {
+        fixture["discover_pick" + suffix] = best and {
             **best, "score": round(best["score"], 4), "big_dog": strength.get("favourite") if strength else None,
             "runner_up": ({"list": ranked[1]["list"], "score": round(ranked[1]["score"], 4)}
                           if len(ranked) > 1 else None),
             "candidates": len(ranked)}
-        fixture["discover_sections"] = section_picks(
+        fixture["discover_sections" + suffix] = section_picks(
             discover_candidates(fixture, strength, group, rates,
                                 goals_min_prob=DISCOVER_SECTION_DC_MIN_PROB,
-                                pattern_priors=priors),
+                                pattern_priors=priors, mode=mode),
             fav, strength.get("favourite") if strength else None)
 
 
@@ -1128,7 +1194,7 @@ def _window_row(fixture: dict, pick: dict, now: datetime, zone, end: datetime):
 
 def select_rolling_sections(analysis: list[dict], *,
                             now: datetime | None = None,
-                            timezone_name: str = "UTC") -> dict:
+                            timezone_name: str = "UTC", suffix: str = "") -> dict:
     """D121: the three Discover section lists for the same window as standouts.
 
     Each list has a fixture at most once, on its best item for that section
@@ -1139,7 +1205,7 @@ def select_rolling_sections(analysis: list[dict], *,
     now, zone, first_day, end = _rolling_window(now, timezone_name)
     lists = {lst: {} for lst in _DISCOVER_PRIORITY}
     for fixture in analysis:
-        for lst, pick in (fixture.get("discover_sections") or {}).items():
+        for lst, pick in (fixture.get("discover_sections" + suffix) or {}).items():
             if lst not in lists or not pick or pick.get("score", 0) <= 0:
                 continue
             row = _window_row(fixture, pick, now, zone, end)
@@ -1161,17 +1227,19 @@ def select_rolling_sections(analysis: list[dict], *,
 
 def select_rolling_standouts(analysis: list[dict], *,
                             now: datetime | None = None,
-                            timezone_name: str = "UTC") -> dict:
+                            timezone_name: str = "UTC", suffix: str = "") -> dict:
     """Upcoming standouts through the end of the sixth following local day.
 
     Call on read as well as export to remove started fixtures between refreshes.
     The export defaults to UTC; user-facing callers pass their IANA timezone.
     """
     now, zone, first_day, end = _rolling_window(now, timezone_name)
+    consensus = suffix == "_consensus"
+    floor = STANDOUT_MIN_SCORE if consensus else LEGACY_STANDOUT_MIN_SCORE
     unique = {}
     for fixture in analysis:
-        pick = fixture.get("discover_pick")
-        if not pick or pick.get("score", 0) < STANDOUT_MIN_SCORE:
+        pick = fixture.get("discover_pick" + suffix)
+        if not pick or pick.get("score", 0) < floor:
             continue
         row = _window_row(fixture, pick, now, zone, end)
         if row is None:
@@ -1185,8 +1253,8 @@ def select_rolling_standouts(analysis: list[dict], *,
     return {"timezone": timezone_name, "as_of": now.isoformat(),
             "start_date": first_day.isoformat(),
             "end_date": (first_day + timedelta(days=6)).isoformat(),
-            "end_exclusive": end.isoformat(), "minimum_score": STANDOUT_MIN_SCORE,
-            "minimum_probability": STANDOUT_MIN_PROBABILITY,
+            "end_exclusive": end.isoformat(), "minimum_score": floor,
+            "minimum_probability": STANDOUT_MIN_PROBABILITY if consensus else None,
             "count": len(items), "items": items}
 
 
@@ -2159,7 +2227,10 @@ def build_consensus_from_signals(signals: list[dict],
     big_dog_fixtures = _build_elo_gap_shortlist(
         analysis, league_elo_volatility, limit=None, group=elo_gap_group)
     attach_discover_picks(analysis, big_dog_fixtures, elo_gap_group,
-                          league_event_rates)
+                          league_event_rates, mode="legacy")
+    attach_discover_picks(analysis, big_dog_fixtures, elo_gap_group,      # D168, owner-only
+                          league_event_rates, mode="consensus", suffix="_consensus",
+                          update_shortlist=False)
     elo_gap_shortlist = _cap_elo_gap_shortlist(
         [p for p in big_dog_fixtures
          if _within_shortlist_end_date(p.get("kickoff"), shortlist_end_date)])
@@ -2453,7 +2524,10 @@ def run_consensus(days: int = 10,
     big_dog_fixtures = _build_elo_gap_shortlist(
         analysis_list, league_elo_volatility, limit=None, group=elo_gap_group)
     attach_discover_picks(analysis_list, big_dog_fixtures, elo_gap_group,
-                          league_event_rates)
+                          league_event_rates, mode="legacy")
+    attach_discover_picks(analysis_list, big_dog_fixtures, elo_gap_group,  # D168, owner-only
+                          league_event_rates, mode="consensus", suffix="_consensus",
+                          update_shortlist=False)
     elo_gap_shortlist = _cap_elo_gap_shortlist(
         [p for p in big_dog_fixtures
          if _within_shortlist_end_date(p.get("kickoff"), shortlist_end_date)])
@@ -2622,6 +2696,13 @@ def save_slips(
         output["fixture_analysis"], now=generated_at, timezone_name=standout_timezone)
     output["discover_sections"] = select_rolling_sections(
         output["fixture_analysis"], now=generated_at, timezone_name=standout_timezone)
+    # D168: consensus Discover, served to owner accounts only.
+    output["standouts_consensus"] = select_rolling_standouts(
+        output["fixture_analysis"], now=generated_at, timezone_name=standout_timezone,
+        suffix="_consensus")
+    output["discover_sections_consensus"] = select_rolling_sections(
+        output["fixture_analysis"], now=generated_at, timezone_name=standout_timezone,
+        suffix="_consensus")
     # Each curated section is rebuilt from the current run's ranked pool and
     # fixture analysis. Persist an auditable refresh marker even when a section
     # legitimately has zero qualifying events.

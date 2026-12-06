@@ -1,7 +1,7 @@
 import { auth } from '@clerk/nextjs/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-export async function researchProxy(request: NextRequest, path: string, schema: z.ZodTypeAny, allowed: string[] = []) {
+export async function researchProxy(request: NextRequest, path: string, schema: z.ZodTypeAny, allowed: string[] = [], fixed: Record<string, string> = {}) {
     const headers = { 'Cache-Control': 'no-store' };
     const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers });
     try {
@@ -19,6 +19,9 @@ export async function researchProxy(request: NextRequest, path: string, schema: 
             if (value)
                 url.searchParams.set(key, value);
         }
+        // Server-decided parameters (never taken from the browser's query).
+        for (const [key, value] of Object.entries(fixed))
+            url.searchParams.set(key, value);
         const upstream = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json' } });
         if (!upstream.ok)
             return fail(upstream.status === 404 ? 404 : upstream.status === 422 ? 422 : 503, upstream.status === 404 ? 'Match not found.' : upstream.status === 422 ? 'Check the date and league filters.' : 'Match research is temporarily unavailable.');
