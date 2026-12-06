@@ -344,8 +344,9 @@ _DC_POOL_EXCLUDED = {"Match Under 4.5"}
 
 # D169: each match's preview pick. Likely first: the consensus market with the
 # highest chance that meets the standout rule (70%, +8 over the league), else
-# the highest single-model chance (Dixon-Coles or Mismatch) at 70%+ that is
-# above its league rate. Never the biggest gap.
+# the most likely single source at 70%+ above its league rate: a Dixon-Coles
+# or Mismatch market, or a team record (owner: "It could be team pattern too").
+# Never the biggest gap.
 MATCH_PICK_FALLBACK_MODELS = ("dixon_coles", "mismatch")
 
 # D168: Discover scores a market on the consensus of the models that price it,
@@ -949,8 +950,10 @@ def market_consensus(fixture: dict, rates: dict) -> dict:
     return out
 
 
-def match_pick(cons: dict) -> dict | None:
-    """D169: the one market a match leads with, from market_consensus output."""
+def match_pick(cons: dict, patterns: list[dict] = ()) -> dict | None:
+    """D169: the one finding a match leads with: a consensus market, else the
+    most likely single-model market or team record (Discover pattern items,
+    on their shrunk rate)."""
     def key(item):
         return (item["probability"], item.get("n_models", 1), item["league_gap"])
 
@@ -973,6 +976,14 @@ def match_pick(cons: dict) -> dict | None:
                              "probability": p, "league_rate": c["league_rate"],
                              "league_gap": round(p - c["league_rate"], 4),
                              "n_models": 1, "models": {model: p}})
+        for p in patterns:
+            rate, base = p.get("shrunk_rate"), p.get("base_rate")
+            if rate is None or base is None or rate < STANDOUT_MIN_PROBABILITY or rate <= base:
+                continue
+            best.append({"list": "patterns", "source": "pattern",
+                         **{k: p.get(k) for k in ("team", "event", "context", "k", "n", "market")},
+                         "probability": rate, "league_rate": base,
+                         "league_gap": round(rate - float(base), 4), "n_models": 1})
     return max(best, key=key) if best else None
 
 
@@ -1173,7 +1184,9 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
                           if len(ranked) > 1 else None),
             "candidates": len(ranked)}
         if not legacy:
-            fixture["match_pick" + suffix] = match_pick(market_consensus(fixture, rates))
+            fixture["match_pick" + suffix] = match_pick(
+                market_consensus(fixture, rates),
+                [c for c in cands if c["list"] == "patterns"])
         fixture["discover_sections" + suffix] = section_picks(
             discover_candidates(fixture, strength, group, rates,
                                 goals_min_prob=DISCOVER_SECTION_DC_MIN_PROB,

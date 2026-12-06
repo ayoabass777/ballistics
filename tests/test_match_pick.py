@@ -52,3 +52,20 @@ def test_snapshot_carries_the_pick_and_matches_preview_uses_it():
     assert "preview" not in snapshot(f)                     # public list unchanged
     f["match_pick_consensus"] = None
     assert leading_pick(snapshot(f, suffix="_consensus")) is None
+
+
+def test_team_pattern_can_lead_when_it_is_most_likely():
+    cons = {"Match Under 4.5": c(0.86, 0.84, {"dixon_coles": 0.86}, scored=False)}
+    pats = [{"team": "A", "event": "clean_sheet", "context": "home", "k": 9, "n": 10,
+             "shrunk_rate": 0.88, "base_rate": 0.30},
+            {"team": "B", "event": "loss", "context": "away", "k": 9, "n": 9,
+             "shrunk_rate": 0.95, "base_rate": 0.97}]                     # below its base
+    p = match_pick(cons, pats)
+    assert (p["list"], p["source"], p["team"], p["event"]) == ("patterns", "pattern", "A", "clean_sheet")
+
+
+def test_consensus_still_beats_a_more_likely_pattern():
+    cons = {"A Double Chance": c(0.80, 0.60, {"dixon_coles": 0.8, "bayesian": 0.8})}
+    pats = [{"team": "A", "event": "score_1goal", "context": "all", "k": 17, "n": 17,
+             "shrunk_rate": 0.93, "base_rate": 0.70}]
+    assert match_pick(cons, pats)["source"] == "consensus"
