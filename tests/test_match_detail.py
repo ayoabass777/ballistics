@@ -132,6 +132,24 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(md.strength_section(f, export)["state"], "slight_favourite")
         self.assertEqual(md.strength_section(f, self.export)["level"], "favourite")   # wide gap without league permission
 
+    def test_home_favourite_edge_depends_on_export_mode(self):
+        # Pardubice (home) at flat 200: D137 exports (no mode) add +65 -> 265, above the
+        # Big dog line; D166 exports (away_only) keep 200, a "favourite"-level slight favourite.
+        f = dict(FIXTURE, mismatch=[{"market": "Pardubice Win", "gap": 200}])
+        d137 = dict(self.export, home_edge=65)
+        self.assertIn("reason", md.strength_section(f, d137))     # past the Big dog line
+        d166 = dict(self.export, home_edge=65, edge_mode="away_only")
+        s = md.strength_section(f, d166)
+        self.assertEqual((s["state"], s["level"], s["favourite"]), ("slight_favourite", "favourite", "Pardubice"))
+        self.assertNotIn("reason", s)
+        away = dict(FIXTURE, mismatch=[{"market": "Zlin Win", "gap": 300}])   # 300 - 65 = 235
+        self.assertNotIn("reason", md.strength_section(away, d166))
+
+    def test_index_export_reads_edge_mode(self):
+        self.assertEqual(md.index_export(EXPORT_RAW)["edge_mode"], "both")
+        raw = dict(EXPORT_RAW, thresholds={"big_dog_home_edge": 65, "big_dog_edge_mode": "away_only"})
+        self.assertEqual((md.index_export(raw)["home_edge"], md.index_export(raw)["edge_mode"]), (65, "away_only"))
+
     def test_slight_levels_and_tiers(self):
         export = dict(self.export, home_edge=65)
         tiers = {"home": "Bottom", "away": "Top"}

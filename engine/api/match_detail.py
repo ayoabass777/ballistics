@@ -81,6 +81,8 @@ def index_export(raw: dict) -> dict:
         "gap_min": group.get("gap_min", 250),
         # D137: Big dog gaps are venue-adjusted; exports before it have no edge.
         "home_edge": (raw.get("thresholds") or {}).get("big_dog_home_edge", 0),
+        # D166: the edge only demotes away favourites; D137 exports (no mode) used both sides.
+        "edge_mode": (raw.get("thresholds") or {}).get("big_dog_edge_mode", "both"),
     }
 
 
@@ -161,8 +163,11 @@ def _strength_state(f: dict, export: dict) -> dict | None:
     favourite = next((team for m in mm for team in (f.get("home"), f.get("away"))
                       if team and str(m.get("market", "")).startswith(f"{team} ")), None)
     edge = export.get("home_edge", 0)
-    if favourite is not None:   # D137: the Big dog line uses the venue-adjusted gap
-        gap = gap + edge if favourite == f.get("home") else gap - edge
+    if favourite is not None:   # D137/D166: the Big dog line uses the venue-adjusted gap
+        if favourite != f.get("home"):
+            gap = gap - edge
+        elif export.get("edge_mode", "both") == "both":
+            gap = gap + edge
     if gap <= export["gap_min"]:
         if favourite is None:
             return None
