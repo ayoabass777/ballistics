@@ -49,7 +49,7 @@ def test_snapshot_carries_the_pick_and_matches_preview_uses_it():
                                   "market": "A Double Chance", "probability": 0.88}}
     data = snapshot(f, suffix="_consensus")
     assert leading_pick(data)["market"] == "A Double Chance"
-    assert "preview" not in snapshot(f)                     # public list unchanged
+    assert "preview" not in snapshot(f)                     # pre-D169 rows: old highlight
     f["match_pick_consensus"] = None
     assert leading_pick(snapshot(f, suffix="_consensus")) is None
 
@@ -78,3 +78,22 @@ def test_team_record_needs_eight_points_over_the_league():
     assert match_pick(cons, near)["source"] == "dixon_coles"
     clear = [{**near[0], "base_rate": 0.85}]                             # +8
     assert match_pick(cons, clear)["source"] == "pattern"
+
+
+def test_public_and_owner_get_the_same_match_pick(monkeypatch):
+    from engine.eval.consensus_slips import attach_discover_picks
+    monkeypatch.setattr("engine.eval.consensus_slips._dc_consensus_probs",
+                        lambda fx, rates: {"A Double Chance": 0.85})
+    monkeypatch.setattr("engine.eval.consensus_slips.calibration_floor", lambda: 0.6)
+    lg = "L (C)"
+    fx = {"fixture_id": 1, "home": "A", "away": "B", "league": "L", "country": "C",
+          "kickoff": "2026-12-07T15:00:00Z", "mismatch": [], "dixon_coles": [],
+          "bayesian": [{"team": "A", "event": "unbeaten", "context": "home", "side": "home", "k": 9, "n": 10,
+                        "base_rate": 0.6, "league_comparison": "well_above", "primary": True,
+                        "posterior_raw": 0.8, "posterior_calibrated": 0.8}]}
+    rates = {(lg, "unbeaten", "home"): {"rate": 0.6, "rows": 144}}
+    attach_discover_picks([fx], [], None, rates, mode="legacy")
+    attach_discover_picks([fx], [], None, rates, mode="consensus", suffix="_consensus", update_shortlist=False)
+    assert fx["match_pick"] == fx["match_pick_consensus"]
+    assert fx["match_pick"]["market"] == "A Double Chance"
+    assert leading_pick(snapshot(fx))["market"] == "A Double Chance"

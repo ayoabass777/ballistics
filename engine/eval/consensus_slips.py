@@ -1187,10 +1187,14 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
             "runner_up": ({"list": ranked[1]["list"], "score": round(ranked[1]["score"], 4)}
                           if len(ranked) > 1 else None),
             "candidates": len(ranked)}
-        if not legacy:
-            fixture["match_pick" + suffix] = match_pick(
-                market_consensus(fixture, rates),
-                [c for c in cands if c["list"] == "patterns"])
+        # D169: every reader's Matches tab leads with the same likelihood-first
+        # pick (owner, 2026-12-06: ship to all); team records are always
+        # shrunk the D167 way, whichever list mode this is.
+        fixture["match_pick" + suffix] = match_pick(
+            market_consensus(fixture, rates),
+            [c for c in (cands if not legacy else discover_candidates(
+                fixture, strength, group, rates, pattern_priors=priors))
+             if c["list"] == "patterns"])
         fixture["discover_sections" + suffix] = section_picks(
             discover_candidates(fixture, strength, group, rates,
                                 goals_min_prob=DISCOVER_SECTION_DC_MIN_PROB,
