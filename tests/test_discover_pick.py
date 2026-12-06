@@ -381,3 +381,13 @@ def test_one_model_or_thin_league_is_not_scored():
     assert not market_consensus(fx, thin)["Zlin Win"]["scored"]
     full = {(LG, "win", "home"): {"rate": 0.45, "rows": 144}}
     assert not market_consensus(fixture(_dc={"Zlin Win": 0.50}), full)["Zlin Win"]["scored"]
+
+
+def test_record_against_the_market_does_not_carry_its_consensus():
+    """A 1/7 win record is not evidence for a Win, however high the models put it."""
+    rates = {(LG, "win", "away"): {"rate": 0.20, "rows": 144}}
+    fx = fixture(_dc={"Slavia Praha Win": 0.45},
+                 bayesian=[belief("Slavia Praha", "win", 0.45, 1, 7, 0.20, side="away")])
+    attach_discover_picks([fx], [], None, rates)
+    assert fx["discover_pick"] is None
+    assert "patterns" not in fx["discover_sections"]

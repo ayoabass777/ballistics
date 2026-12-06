@@ -267,8 +267,8 @@ PATTERN_PRIOR_MIN_TEAMS = 10
 PATTERN_PRIOR_MIN_GAMES = 5
 DISCOVER_GOALS_WEIGHT = 1.0  # D128: was 0.76 (D71); the D127 league blend now makes goals gaps honest (re-measured 1.01 at 70%+)
 # D168: consensus gap (mean calibrated chance over models - league rate).
-# 0.11 keeps the old 0.15 single-model volume (Oct 27-Dec 4 replay: 23.1 vs
-# 22.4 standouts/day; hit 67.0% vs 60.6%, +24.5 vs +17.9 pts over league).
+# 0.11 keeps the old 0.15 single-model volume (Oct 27-Dec 4 replay: 23.8 vs
+# 22.4 standouts/day; hit 66.9% vs 60.6%, +24.3 vs +17.9 pts over league).
 STANDOUT_MIN_SCORE = 0.11  # was 0.15 (D78), inclusive
 ELO_GAP_BANDS = ((250, 300), (300, 400), (400, None))   # (lower excl., upper incl.)
 ELO_BAND_MIN_MATCHES = 100        # thinner band → fall back to the overall group rate
@@ -984,15 +984,19 @@ def discover_candidates(fixture: dict, strength: dict | None,
         shrunk = (k + m * centre) / (n + m)
         market = event_market(p.get("event"), p.get("team"), fixture)
         c = cons.get(market) if market else None
-        scored = bool(c and c["scored"])
+        # The record is the card's evidence, so it must point the same way as
+        # the market: a 1/7 win record never carries a "Win" consensus score.
+        record_gap = shrunk - float(base)
+        scored = bool(c and c["scored"]) and record_gap > 0
         out.append({"list": "patterns",
-                    "score": c["_gap"] if scored else shrunk - float(base),
+                    "score": c["_gap"] if scored else record_gap,
                     "team": p.get("team"), "event": p.get("event"),
                     "context": p.get("context"), "k": k, "n": n,
                     "base_rate": base, "shrunk_rate": round(shrunk, 4),
                     "prior_matches": m, "prior_centre": round(centre, 4),
                     "league_comparison": p.get("league_comparison"),
-                    "market": market, **_consensus_fields(c)})
+                    "market": market,
+                    **_consensus_fields(c if record_gap > 0 else None)})
     if strength:
         rec = elo_league_record(group, fixture.get("league"), fixture.get("country"))
         league = league_win_rate(fixture, strength.get("favourite"), rates)
