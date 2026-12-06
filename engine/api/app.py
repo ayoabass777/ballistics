@@ -70,11 +70,13 @@ def match_context_view(response: Response, fixture_id: int):
 
 
 @app.get("/api/match/{fixture_id}")
-def match_view(response: Response, fixture_id: int):
-    """Full match page: Context (DB snapshot) + Strength, Patterns, Goals (latest run)."""
+def match_view(response: Response, fixture_id: int,
+               variant: Literal["default", "consensus"] = "default"):
+    """Full match page: Context (DB snapshot) + Strength, Patterns, Goals (latest run).
+    variant: which Discover pins the page's highlight (D168; owners: consensus)."""
     if fixture_id < 1:
         raise HTTPException(422, "fixture_id must be positive")
-    result = read(match_detail.build_match, response, fixture_id=fixture_id)
+    result = read(match_detail.build_match, response, fixture_id=fixture_id, variant=variant)
     if result is None:
         raise HTTPException(404, "Fixture not found")
     return result

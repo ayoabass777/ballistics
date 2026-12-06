@@ -1,5 +1,7 @@
 # Implementation status
 
+2026-12-06 — D169 likelihood-first match pick on branch `engine/match-pick-likelihood`: `match_pick` in `consensus_slips.py` (set in `attach_discover_picks`, consensus mode), `preview` in `engine/api/discover.py` `snapshot`/`leading_pick`; Match Under 4.5 in `markets_from_matrix`, `_DC_MATCH_EVENTS` and `calibration_maps.py`, excluded from the pool via `_DC_POOL_EXCLUDED`. tests/test_match_pick.py; 748 tests pass. Not deployed.
+
 2026-12-05 — D168 consensus-scored Discover implemented on branch `engine/bayesian-longrun-prior` (ships with D167): `market_consensus`, `event_market` and `_dc_consensus_probs` in `consensus_slips.py`; `matrix_from_rates`, `markets_from_matrix` and `calibrated_markets` in `predict_dixon_coles.py`; `calibration_floor` in `bayesian_streaks.py`. Discover tests rewritten for consensus inputs (595 pass). Not deployed. 2026-12-06: owner-only gating — engine writes legacy and `_consensus` lists side by side, `engine/api/discover.py` `variant`, `frontend_dev/lib/server/owner.ts` + discover route, `OWNER_USER_IDS` in compose and set in the staging env file (743 tests pass).
 
 2026-12-05 — D167 long-run Bayesian prior implemented: `EVENT_PRIOR_STRENGTH`, `longrun_centre`, `load_longrun_counts`, `summarise_longrun` and the `compute_beliefs` long-run path in `bayesian_streaks.py`; `--bayesian-prior {longrun,legacy}` in `calibration_wf.py`; diagnostic `engine/eval/diagnostics/longrun_prior.py`. Needs the Bayesian calibration map refit (engine_calibration DAG) after deploy.

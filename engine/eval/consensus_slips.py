@@ -330,6 +330,7 @@ _DC_MATCH_EVENTS = {
     "Match Over 3.5": "Over_3_5",
     "Match Under 2.5": "Under_2_5",
     "Match Under 3.5": "Under_3_5",
+    "Match Under 4.5": "Under_4_5",
     "BTTS Yes": "BTTS",
 }
 _DC_TEAM_EVENTS = (
@@ -338,6 +339,16 @@ _DC_TEAM_EVENTS = (
     (" Win", "win"),
     (" Double Chance", "unbeaten"),
 )
+
+_DC_POOL_EXCLUDED = {"Match Under 4.5"}
+
+# D169: each match's preview pick. Likely first: the consensus market with the
+# highest chance that meets the standout rule (70%, +8 over the league), else
+# the most likely single source at 70%+ above its league rate: a Dixon-Coles
+# or Mismatch market, or a team record at +8 or more (owner: "It could be team
+# pattern too"; "go with 8").
+# Never the biggest gap.
+MATCH_PICK_FALLBACK_MODELS = ("dixon_coles", "mismatch")
 
 # D168: Discover scores a market on the consensus of the models that price it,
 # not on one model. A Bayesian team record maps to the market it says the same
@@ -863,7 +874,7 @@ def pattern_prior_matches(analysis: list[dict]) -> dict:
 
 def event_market(event: str | None, team: str | None, fixture: dict) -> str | None:
     """D168: the market a Bayesian team event says the same thing as, or None
-    (draw, goalless, clean sheet, half-time win, Under 1.5, Over/Under 4.5)."""
+    (draw, goalless, clean sheet, half-time win, Under 1.5, Over 4.5)."""
     if event in _MATCH_EVENT_MARKET:
         return _MATCH_EVENT_MARKET[event]
     if event not in _EVENT_MARKET or team not in (fixture.get("home"), fixture.get("away")):
@@ -938,6 +949,46 @@ def market_consensus(fixture: dict, rates: dict) -> dict:
             "_gap": gap, "_prob": prob,
         }
     return out
+
+
+def match_pick(cons: dict, patterns: list[dict] = ()) -> dict | None:
+    """D169: the one finding a match leads with: a consensus market, else the
+    most likely single-model market or team record (Discover pattern items,
+    on their shrunk rate)."""
+    def key(item):
+        return (item["probability"], item.get("n_models", 1), item["league_gap"])
+
+    best = [{"list": "goals", "source": "consensus", "market": m,
+             "probability": c["probability"], "league_rate": c["league_rate"],
+             "league_gap": c["league_gap"], "n_models": c["n_models"],
+             "models": c["models"]}
+            for m, c in cons.items()
+            if c["scored"] and c["_prob"] >= STANDOUT_MIN_PROBABILITY - 1e-12
+            and c["_gap"] >= STANDOUT_MIN_SCORE - 1e-12]
+    if not best:
+        for m, c in cons.items():
+            if c["league_rate"] is None or c["league_comparison"] in _NO_COMPARISON:
+                continue
+            for model in MATCH_PICK_FALLBACK_MODELS:
+                p = c["models"].get(model)
+                if p is None or p < STANDOUT_MIN_PROBABILITY or p <= c["league_rate"]:
+                    continue
+                best.append({"list": "goals", "source": model, "market": m,
+                             "probability": p, "league_rate": c["league_rate"],
+                             "league_gap": round(p - c["league_rate"], 4),
+                             "n_models": 1, "models": {model: p}})
+        for p in patterns:
+            rate, base = p.get("shrunk_rate"), p.get("base_rate")
+            # A team record is one team's past games, so it needs the same
+            # +8 over the league as consensus (owner, 2026-12-06: "go with 8").
+            if (rate is None or base is None or rate < STANDOUT_MIN_PROBABILITY
+                    or rate - float(base) < STANDOUT_MIN_SCORE - 1e-12):
+                continue
+            best.append({"list": "patterns", "source": "pattern",
+                         **{k: p.get(k) for k in ("team", "event", "context", "k", "n", "market")},
+                         "probability": rate, "league_rate": base,
+                         "league_gap": round(rate - float(base), 4), "n_models": 1})
+    return max(best, key=key) if best else None
 
 
 def _consensus_fields(c: dict | None) -> dict:
@@ -1136,6 +1187,14 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
             "runner_up": ({"list": ranked[1]["list"], "score": round(ranked[1]["score"], 4)}
                           if len(ranked) > 1 else None),
             "candidates": len(ranked)}
+        # D169: every reader's Matches tab leads with the same likelihood-first
+        # pick (owner, 2026-12-06: ship to all); team records are always
+        # shrunk the D167 way, whichever list mode this is.
+        fixture["match_pick" + suffix] = match_pick(
+            market_consensus(fixture, rates),
+            [c for c in (cands if not legacy else discover_candidates(
+                fixture, strength, group, rates, pattern_priors=priors))
+             if c["list"] == "patterns"])
         fixture["discover_sections" + suffix] = section_picks(
             discover_candidates(fixture, strength, group, rates,
                                 goals_min_prob=DISCOVER_SECTION_DC_MIN_PROB,
@@ -1310,7 +1369,9 @@ def _normalise_market(model: str, raw_market: str, side: str = "",
         return None
 
     if model == "dixon_coles":
-        return raw_market
+        # Under 4.5 is priced for Discover and the match pick only; it stays
+        # out of the betting pool (owner, 2026-12-06).
+        return None if raw_market in _DC_POOL_EXCLUDED else raw_market
 
     return None
 

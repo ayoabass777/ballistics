@@ -224,6 +224,15 @@ def discover_section(f: dict) -> dict | None:
     return {"list": p["list"], "team": p.get("team"), "event": p.get("event")}
 
 
+def _discover_entry(sections: dict, variant: str) -> dict | None:
+    """`discover` for this reader: the engine's public pick, or for the
+    consensus variant its own standout."""
+    if variant == "default":
+        return sections.get("discover")
+    p = (discovery_for(sections, variant) or {}).get("standout") or {}
+    return {"list": p["list"], "team": p.get("team"), "event": p.get("event")} if p.get("list") else None
+
+
 # ---------------------------------------------------------------------------
 # Payload
 # ---------------------------------------------------------------------------
@@ -277,15 +286,22 @@ def read_engine_sections(cur, fixture_id: int) -> tuple[dict | None, dict | None
     return run, row["payload"]
 
 
-def retain_matches_pattern(sections):
+def discovery_for(sections, variant="default"):
+    """The Discover snapshot this reader sees (D168: owners get consensus)."""
+    from engine.api.discover import VARIANTS
+    return sections.get(VARIANTS[variant]) or sections.get("discovery")
+
+
+def retain_matches_pattern(sections, variant="default"):
     """Preserve one selected historical highlight, without broadening eligibility."""
     from copy import deepcopy
     from engine.api.discover import leading_pick
     from engine.eval.team_patterns import label
-    pick = leading_pick(sections.get("discovery"))
+    data = discovery_for(sections, variant)
+    pick = leading_pick(data)
     if not pick or pick.get("list") != "patterns":
         return sections.get("patterns")
-    fixture = (sections.get("discovery") or {}).get("fixture") or {}
+    fixture = (data or {}).get("fixture") or {}
     team, event, context = (pick.get(k) for k in ("team", "event", "context"))
     k, n = pick.get("k"), pick.get("n")
     if (not event or context not in ("home", "away", "all")
@@ -311,7 +327,7 @@ def retain_matches_pattern(sections):
     return patterns
 
 
-def build_match_core(cur, fixture_id: int) -> dict | None:
+def build_match_core(cur, fixture_id: int, variant: str = "default") -> dict | None:
     """The match page without data-quality annotations (see build_match)."""
     ctx = match_context.build_context(cur, fixture_id)
     if ctx is None:
@@ -334,22 +350,26 @@ def build_match_core(cur, fixture_id: int) -> dict | None:
         "fixture": fixture,
         "context": context,
         "strength": sec.get("strength"),
-        "patterns": retain_matches_pattern(sec),
+        "patterns": retain_matches_pattern(sec, variant),
         "goals": sec.get("goals"),
-        "discover": sec.get("discover"),
+        "discover": _discover_entry(sec, variant),
     }
 
 
 # Data decorators (engine/api/data_quality.py, D148): each adds one kind of
 # issue to payload["data_quality"] without the builder knowing about it.
 MATCH_PAGE = data_quality.decorate(
-    data_quality.Component(lambda cur, fixture_id: build_match_core(cur, fixture_id)),
+    data_quality.Component(lambda cur, fixture_id, variant="default":
+                           build_match_core(cur, fixture_id, variant)),
     data_quality.StandingsQuality, data_quality.Freshness, data_quality.FixtureRowsQuality)
 
 
-def build_match(cur, fixture_id: int) -> dict | None:
+def build_match(cur, fixture_id: int, variant: str = "default") -> dict | None:
     """Full match page payload, with its `data_quality` block."""
-    return MATCH_PAGE.build(cur, fixture_id=fixture_id)
+    from engine.api.discover import VARIANTS
+    if variant not in VARIANTS:
+        raise ValueError("Unknown variant")
+    return MATCH_PAGE.build(cur, fixture_id=fixture_id, variant=variant)
 
 
 def main(argv):

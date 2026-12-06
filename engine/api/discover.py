@@ -11,7 +11,7 @@ KINDS = ('strength', 'goals', 'patterns')
 # D168: "consensus" is served to owner accounts only; the frontend decides who
 # gets it (lib/server/owner.ts) and everyone else gets "default".
 VARIANTS = {'default': 'discovery', 'consensus': 'discovery_consensus'}
-PICK_FIELDS = ('list', 'favourite', 'underdog', 'team', 'event', 'context', 'k', 'n', 'market', 'probability', 'big_dog')
+PICK_FIELDS = ('list', 'favourite', 'underdog', 'team', 'event', 'context', 'k', 'n', 'market', 'probability', 'big_dog', 'source')
 
 
 def snapshot(f, suffix=''):
@@ -21,11 +21,14 @@ def snapshot(f, suffix=''):
     fixture = {k: f.get(k) for k in ('fixture_id', 'home', 'away', 'league_id', 'league', 'country', 'kickoff')}
     if fixture.get('kickoff'):
         fixture['kickoff'] = datetime.fromisoformat(str(fixture['kickoff']).replace('Z', '+00:00')).isoformat()
-    return {
+    out = {
         'fixture': fixture,
         'standout': pick(f.get('discover_pick' + suffix)),
         'sections': {k: pick(v) for k, v in (f.get('discover_sections' + suffix) or {}).items() if k in KINDS},
     }
+    if 'match_pick' + suffix in f:      # D169: the engine chose the Matches pick
+        out['preview'] = pick(f['match_pick' + suffix])
+    return out
 
 
 def _scored(p):
@@ -33,10 +36,14 @@ def _scored(p):
 
 
 def leading_pick(data, top_goal=None):
-    """The shared Matches highlight: the stronger Strength or Goals finding,
+    """The shared Matches highlight. D169 snapshots carry the engine's own
+    likelihood-first pick (`preview`, possibly None) and it is used as is.
+    Older snapshots: the stronger Strength or Goals finding,
     else the match's top Goals outlook row (``payload.goals.rows[0]``), else
     its pattern. Matches leads with the outlook, not patterns. Ties retain
     section order."""
+    if 'preview' in (data or {}):
+        return data['preview']
     sections = (data or {}).get('sections') or {}
     candidates = [sections[k] for k in ('strength', 'goals') if _scored(sections.get(k))]
     best = max(candidates, key=lambda p: p['score'], default=None)
