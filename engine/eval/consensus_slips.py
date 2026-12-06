@@ -54,16 +54,18 @@ from engine.eval.team_patterns import attach_team_patterns
 from engine.eval.predict_upcoming import _tier
 from engine.eval.goals_league_blend import blend_probability
 from engine.eval.predict_mismatch import predict_mismatch
-from engine.eval.predict_dixon_coles import predict_dixon_coles
+from engine.eval.predict_dixon_coles import calibrated_markets, predict_dixon_coles
 from engine.eval.db import get_conn
 from engine.eval.team_strength import load_team_df, compute_team_strength
 from engine.eval.bayesian_streaks import (
+    calibration_floor,
     get_fixture_beliefs,
     load_event_history,
     compute_league_base_rates,
     compute_beliefs,
     BETTING_EVENTS,
     PRIOR_STRENGTH,
+    event_prior_strength,
     MIN_POSTERIOR_INTERESTING,
 )
 
@@ -264,7 +266,10 @@ PATTERN_PRIOR_CAP = 30
 PATTERN_PRIOR_MIN_TEAMS = 10
 PATTERN_PRIOR_MIN_GAMES = 5
 DISCOVER_GOALS_WEIGHT = 1.0  # D128: was 0.76 (D71); the D127 league blend now makes goals gaps honest (re-measured 1.01 at 70%+)
-STANDOUT_MIN_SCORE = 0.15  # D78: inclusive adjusted percentage-point gap
+# D168: consensus gap (mean calibrated chance over models - league rate).
+# 0.11 keeps the old 0.15 single-model volume (Oct 27-Dec 4 replay: 23.1 vs
+# 22.4 standouts/day; hit 67.0% vs 60.6%, +24.5 vs +17.9 pts over league).
+STANDOUT_MIN_SCORE = 0.11  # was 0.15 (D78), inclusive
 ELO_GAP_BANDS = ((250, 300), (300, 400), (400, None))   # (lower excl., upper incl.)
 ELO_BAND_MIN_MATCHES = 100        # thinner band → fall back to the overall group rate
 # D136 (shadow, not user-facing): Dixon-Coles cross-check on Big dogs. Backtest
@@ -324,7 +329,20 @@ _DC_TEAM_EVENTS = (
     (" Over 0.5", "score_1goal"),
     (" Over 1.5", "score_2goals"),
     (" Win", "win"),
+    (" Double Chance", "unbeaten"),
 )
+
+# D168: Discover scores a market on the consensus of the models that price it,
+# not on one model. A Bayesian team record maps to the market it says the same
+# thing as, from the team's side (T) or its opponent's (O).
+CONSENSUS_MIN_MODELS = 2
+_EVENT_MARKET = {
+    "win": ("T", " Win"), "loss": ("O", " Win"),
+    "unbeaten": ("T", " Double Chance"), "winless": ("O", " Double Chance"),
+    "score_1goal": ("T", " Over 0.5"), "concede_1": ("O", " Over 0.5"),
+    "score_2goals": ("T", " Over 1.5"), "concede_2": ("O", " Over 1.5"),
+}
+_MATCH_EVENT_MARKET = {v: k for k, v in _DC_MATCH_EVENTS.items()}
 
 
 def _load_league_event_rates(conn) -> dict:
@@ -836,6 +854,92 @@ def pattern_prior_matches(analysis: list[dict]) -> dict:
     return out
 
 
+def event_market(event: str | None, team: str | None, fixture: dict) -> str | None:
+    """D168: the market a Bayesian team event says the same thing as, or None
+    (draw, goalless, clean sheet, half-time win, Under 1.5, Over/Under 4.5)."""
+    if event in _MATCH_EVENT_MARKET:
+        return _MATCH_EVENT_MARKET[event]
+    if event not in _EVENT_MARKET or team not in (fixture.get("home"), fixture.get("away")):
+        return None
+    who, suffix = _EVENT_MARKET[event]
+    opp = fixture["away"] if team == fixture["home"] else fixture["home"]
+    return (team if who == "T" else opp) + suffix
+
+
+def _dc_consensus_probs(fixture: dict, rates: dict) -> dict:
+    """Calibrated (and league-blended, as shown) DC chance of every market."""
+    rows = [r for r in fixture.get("dixon_coles") or []
+            if r.get("lambda_home") is not None and r.get("lambda_away") is not None]
+    if not rows or not fixture.get("home") or not fixture.get("away"):
+        return {}
+    r = rows[0]
+    probs = calibrated_markets(float(r["lambda_home"]), float(r["lambda_away"]),
+                               float(r.get("rho") or 0.0),   # pre-D168 rows: no rho
+                               fixture["home"], fixture["away"])
+    out = {}
+    for market, p in probs.items():
+        ref = dc_league_rate(market, fixture, rates)
+        if ref and ref["matches"] >= LEAGUE_RATE_MIN_MATCHES:
+            b = blend_probability(market, p, ref["rate"])
+            p = p if b is None else b
+        out[market] = p
+    return out
+
+
+def market_consensus(fixture: dict, rates: dict) -> dict:
+    """D168: {market: {probability, models, league_rate, ...}} for one fixture.
+
+    probability = mean over models that price the market of their calibrated
+    chance: Dixon-Coles (every market, from its goal rates), Bayesian (mean of
+    the team's and the opponent's primary records that mean this market; no
+    streak boost) and Mismatch (when it fired on the market). league_rate is
+    the league's rate for the same event, at the team's venue.
+    """
+    per: dict = defaultdict(dict)
+    for market, p in _dc_consensus_probs(fixture, rates).items():
+        per[market]["dixon_coles"] = p
+    bay: dict = defaultdict(list)
+    for b in fixture.get("bayesian") or []:
+        if not b.get("primary"):
+            continue
+        raw = b.get("posterior_raw")
+        prob = (raw if raw is not None and raw < calibration_floor()
+                else b.get("posterior_calibrated", b.get("posterior")))
+        market = event_market(b.get("event"), b.get("team"), fixture)
+        if market and prob is not None:
+            bay[market].append(float(prob))
+    for market, ps in bay.items():
+        per[market]["bayesian"] = sum(ps) / len(ps)
+    for m in fixture.get("mismatch") or []:
+        if m.get("market") and m.get("probability") is not None:
+            per[m["market"]]["mismatch"] = float(m["probability"])
+    out = {}
+    for market, models in per.items():
+        ref = dc_league_rate(market, fixture, rates)
+        prob = sum(models.values()) / len(models)
+        enough = bool(ref) and ref["matches"] >= LEAGUE_RATE_MIN_MATCHES
+        gap = prob - ref["rate"] if ref else None
+        out[market] = {
+            "market": market, "probability": round(prob, 4),
+            "models": {k: round(v, 4) for k, v in sorted(models.items())},
+            "n_models": len(models),
+            "league_rate": round(ref["rate"], 4) if ref else None,
+            "league_gap": round(gap, 4) if gap is not None else None,
+            "league_comparison": (league_comparison_label(gap) if enough
+                                  else "too_few_matches" if ref else "unavailable"),
+            "scored": len(models) >= CONSENSUS_MIN_MODELS and enough,
+            "_gap": gap, "_prob": prob,
+        }
+    return out
+
+
+def _consensus_fields(c: dict | None) -> dict:
+    if not c:
+        return {"consensus": None, "standout_eligible": False}
+    return {"consensus": {k: v for k, v in c.items() if not k.startswith("_")},
+            "standout_eligible": c["scored"]}
+
+
 def discover_candidates(fixture: dict, strength: dict | None,
                         group: dict | None, rates: dict,
                         goals_min_prob: float = DISCOVER_DC_MIN_PROB,
@@ -843,19 +947,25 @@ def discover_candidates(fixture: dict, strength: dict | None,
     """Every Discover-eligible event for one fixture, scored on one scale (D71).
 
     goals_min_prob: 0.70 for standouts (D101), 0.75 for the Goals section (2026-10-17).
+
+    D168: every item is scored on its market's consensus (mean calibrated chance
+    over the models that price it, minus the league rate). Model rows are the
+    evidence. Items whose event has no market, or whose market fewer than
+    CONSENSUS_MIN_MODELS models price, keep their single-model score for the
+    sections but are not standout_eligible.
     """
     out = []
-    for r in fixture.get("dixon_coles") or []:
-        market = r.get("market", "")
-        if (market.endswith(" Win") or r.get("league_gap") is None
-                or (r.get("probability") or 0) < goals_min_prob
-                or r.get("league_comparison") in _NO_COMPARISON):
+    cons = market_consensus(fixture, rates)
+    for market, c in cons.items():
+        if (market.endswith(" Win") or market.endswith(" Double Chance")
+                or not c["scored"] or c["_prob"] < goals_min_prob):
             continue
         out.append({"list": "goals",
-                    "score": float(r["league_gap"]) * DISCOVER_GOALS_WEIGHT,
-                    "market": market, "probability": r["probability"],
-                    "league_rate": r.get("league_rate"),
-                    "league_comparison": r.get("league_comparison")})
+                    "score": c["_gap"] * DISCOVER_GOALS_WEIGHT,
+                    "market": market, "probability": c["probability"],
+                    "league_rate": c["league_rate"],
+                    "league_comparison": c["league_comparison"],
+                    **_consensus_fields(c)})
     for p in fixture.get("bayesian") or []:
         k, n, base = p.get("k"), p.get("n"), p.get("base_rate")
         if (not n or k is None or base is None
@@ -865,13 +975,24 @@ def discover_candidates(fixture: dict, strength: dict | None,
         m = (pattern_priors or {}).get(
             (p.get("league"), p.get("event"), p.get("context") or "all"),
             DISCOVER_PATTERN_PRIOR_MATCHES)
-        shrunk = (k + m * float(base)) / (n + m)
-        out.append({"list": "patterns", "score": shrunk - float(base),
+        # D167: shrink toward the team's long-run rate, at least as hard as the
+        # engine does for this event (a season run is mostly luck unless the
+        # team's earlier record agrees). Rows without a centre use the base.
+        centre = p.get("prior_centre")
+        centre = float(base) if centre is None else float(centre)
+        m = max(m, event_prior_strength(p.get("event") or ""))
+        shrunk = (k + m * centre) / (n + m)
+        market = event_market(p.get("event"), p.get("team"), fixture)
+        c = cons.get(market) if market else None
+        scored = bool(c and c["scored"])
+        out.append({"list": "patterns",
+                    "score": c["_gap"] if scored else shrunk - float(base),
                     "team": p.get("team"), "event": p.get("event"),
                     "context": p.get("context"), "k": k, "n": n,
                     "base_rate": base, "shrunk_rate": round(shrunk, 4),
-                    "prior_matches": m,
-                    "league_comparison": p.get("league_comparison")})
+                    "prior_matches": m, "prior_centre": round(centre, 4),
+                    "league_comparison": p.get("league_comparison"),
+                    "market": market, **_consensus_fields(c)})
     if strength:
         rec = elo_league_record(group, fixture.get("league"), fixture.get("country"))
         league = league_win_rate(fixture, strength.get("favourite"), rates)
@@ -879,7 +1000,12 @@ def discover_candidates(fixture: dict, strength: dict | None,
                 and rec and league:
             group_rate = rec["win_rate_low"]
             source = f"league record {rec['won']}/{rec['matches']} (lower bound)"
-            out.append({"list": "strength", "score": group_rate - league["rate"],
+            c = cons.get(f"{strength.get('favourite')} Win")
+            scored = bool(c and c["scored"])
+            out.append({"list": "strength",
+                        "score": c["_gap"] if scored else group_rate - league["rate"],
+                        "market": f"{strength.get('favourite')} Win",
+                        **_consensus_fields(c),
                         "favourite": strength.get("favourite"),
                         "underdog": strength.get("underdog"),
                         "elo_gap": strength.get("elo_gap"),
@@ -895,7 +1021,8 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
 
     Ties go strength > goals > patterns, then to the favourite's side, so a
     mirrored pair (Zlin winless 9/9 vs Slavia unbeaten 9/9) is told about the
-    stronger team. No standout below 15 adjusted percentage points. A shortlisted
+    stronger team. No standout below STANDOUT_MIN_SCORE; only standout_eligible
+    (consensus-scored, D168) items can be the standout. A shortlisted
     favourite is carried as `big_dog` so any winning card can show the badge.
     """
     by_fid = {s["fixture_id"]: s for s in shortlist}
@@ -921,7 +1048,7 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
                 league_win_rate=s and s["league_win_rate"],
                 league_win_context=s and s["league_win_context"],
                 discover_score=round(s["score"], 4) if s else None)
-        ranked = sorted(cands, key=lambda c: (
+        ranked = sorted((c for c in cands if c.get("standout_eligible")), key=lambda c: (
             c["score"], -_DISCOVER_PRIORITY[c["list"]],
             c.get("team") == fav), reverse=True)
         # Apply the threshold before presentation rounding; tolerate only float noise.

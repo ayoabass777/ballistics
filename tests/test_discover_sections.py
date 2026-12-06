@@ -1,6 +1,8 @@
 """D121: each Discover section ranks fixtures on their best item in that section."""
 from datetime import datetime, timezone
 
+import pytest
+
 from engine.eval.consensus_slips import (
     attach_discover_picks, section_picks, select_rolling_sections,
 )
@@ -18,6 +20,23 @@ def dc(market, p, gap, comp="well_above"):
             "league_comparison": comp}
 
 
+@pytest.fixture(autouse=True)
+def _consensus_inputs(monkeypatch):
+    """D168: DC chances come from the fixture's `_dc` dict (no runtime maps)."""
+    monkeypatch.setattr("engine.eval.consensus_slips._dc_consensus_probs",
+                        lambda f, rates: dict(f.get("_dc") or {}))
+    monkeypatch.setattr("engine.eval.consensus_slips.calibration_floor", lambda: 0.6)
+
+
+LK = "L (C)"
+
+
+def belief(team, event, prob, k=9, n=10, base=0.35, side="away"):
+    return {"team": team, "event": event, "context": side, "side": side, "k": k, "n": n,
+            "base_rate": base, "league_comparison": "well_above", "primary": True,
+            "posterior_raw": prob, "posterior_calibrated": prob}
+
+
 def fx(fid, kickoff="2026-10-08T12:00:00Z", **kw):
     base = {"fixture_id": fid, "home": "A", "away": "B", "league": "L", "country": "C",
             "kickoff": kickoff, "dixon_coles": [], "bayesian": [], "mismatch": []}
@@ -26,30 +45,41 @@ def fx(fid, kickoff="2026-10-08T12:00:00Z", **kw):
 
 def test_fixture_appears_in_every_section_it_qualifies_for():
     # Goals wins overall, but the fixture still gets its best pattern in Patterns.
-    f = fx(1, dixon_coles=[dc("B Over 1.5", 0.80, 0.40)],
-           bayesian=[pat("B", "win", 9, 10, 0.35), pat("A", "loss", 7, 10, 0.35)])
-    attach_discover_picks([f], [], None, {})
+    rates = {(LK, "score_2goals", "away"): {"rate": 0.40, "rows": 100},
+             (LK, "win", "away"): {"rate": 0.30, "rows": 100}}
+    f = fx(1, _dc={"B Over 1.5": 0.80, "B Win": 0.60},
+           bayesian=[belief("B", "score_2goals", 0.80, 3, 3), belief("B", "win", 0.70),
+                     belief("A", "loss", 0.60, 7, 10, side="home")])
+    attach_discover_picks([f], [], None, rates)
     assert f["discover_pick"]["list"] == "goals"
     assert set(f["discover_sections"]) == {"goals", "patterns"}
-    assert f["discover_sections"]["patterns"]["event"] == "win"   # 9/10 beats 7/10
+    # B win and A loss both mean "B Win" (consensus 0.625); the first one shows.
+    assert f["discover_sections"]["patterns"]["market"] == "B Win"
+    assert f["discover_sections"]["patterns"]["score"] == pytest.approx(0.325)
 
 
 def test_goals_section_uses_75_floor_on_unrounded_probability():
-    for probability, included in [(0.7499, False), (0.75, True), (0.80, True)]:
-        f = fx(1, dixon_coles=[dc("B Over 0.5", probability, 0.30)])
-        attach_discover_picks([f], [], None, {})
+    rates = {(LK, "score_1goal", "away"): {"rate": 0.45, "rows": 100}}
+    for probability, included in [(0.74999, False), (0.75, True), (0.80, True)]:
+        f = fx(1, _dc={"B Over 0.5": probability},
+               bayesian=[belief("B", "score_1goal", probability)])
+        attach_discover_picks([f], [], None, rates)
         assert ("goals" in f["discover_sections"]) is included
         assert f["discover_pick"]["list"] == "goals"  # standout floor unchanged
 
 
 def test_goals_section_reselects_best_eligible_market_and_excludes_typical():
-    f = fx(1, dixon_coles=[dc("B Over 1.5", .74, .35),
-                          dc("Match Over 1.5", .80, .10, "above"),
-                          dc("Match Under 4.5", .90, .03, "typical")])
-    attach_discover_picks([f], [], None, {})
+    rates = {(LK, "score_2goals", "away"): {"rate": 0.39, "rows": 100},
+             (LK, "Over_1_5", "all"): {"rate": 0.70, "rows": 200},
+             (LK, "Under_3_5", "all"): {"rate": 0.87, "rows": 200}}
+    under = [belief("A", "Under_3_5", .90, side="home"), belief("B", "Under_3_5", .90)]
+    f = fx(1, _dc={"B Over 1.5": .74, "Match Over 1.5": .80, "Match Under 3.5": .90},
+           bayesian=[belief("B", "score_2goals", .74), belief("A", "Over_1_5", .80, side="home"),
+                     belief("B", "Over_1_5", .80)] + under)
+    attach_discover_picks([f], [], None, rates)
     assert f["discover_sections"]["goals"]["market"] == "Match Over 1.5"
-    f = fx(2, dixon_coles=[dc("Match Under 4.5", .90, .03, "typical")])
-    attach_discover_picks([f], [], None, {})
+    f = fx(2, _dc={"Match Under 3.5": .90}, bayesian=under)
+    attach_discover_picks([f], [], None, rates)
     assert "goals" not in f["discover_sections"]
 
 

@@ -1,5 +1,9 @@
 # Implementation status
 
+2026-12-05 — D168 consensus-scored Discover implemented on branch `engine/bayesian-longrun-prior` (ships with D167): `market_consensus`, `event_market` and `_dc_consensus_probs` in `consensus_slips.py`; `matrix_from_rates`, `markets_from_matrix` and `calibrated_markets` in `predict_dixon_coles.py`; `calibration_floor` in `bayesian_streaks.py`. Discover tests rewritten for consensus inputs (595 pass). Not deployed.
+
+2026-12-05 — D167 long-run Bayesian prior implemented: `EVENT_PRIOR_STRENGTH`, `longrun_centre`, `load_longrun_counts`, `summarise_longrun` and the `compute_beliefs` long-run path in `bayesian_streaks.py`; `--bayesian-prior {longrun,legacy}` in `calibration_wf.py`; diagnostic `engine/eval/diagnostics/longrun_prior.py`. Needs the Bayesian calibration map refit (engine_calibration DAG) after deploy.
+
 2026-12-05 — D166 Big dog away-only demotion implemented on branch `engine/big-dog-away-only`: `venue_gap`, the shortlist prefilter and the group-record SQL in `consensus_slips.py`, the export threshold `big_dog_edge_mode`, and the match API strength state. Tests updated (584 pass). Live from the first engine run after deploy.
 
 2026-11-19 — Date-bar stability fix implemented: Matches keeps the visible five-day window when selecting an already-visible date, shifting only when selection leaves that window. Both bars use equal-width date cells; Discover uses a fixed desktop width, short weekday labels and a reserved date-summary line. Reproduced Matches recentering in the deployed mobile browser. TypeScript and whitespace checks pass; deployment and final browser verification pending.

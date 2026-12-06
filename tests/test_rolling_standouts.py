@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import pytest
-from engine.eval.consensus_slips import select_rolling_standouts
+from engine.eval.consensus_slips import STANDOUT_MIN_SCORE, select_rolling_standouts
 
 
 def fx(fid, kickoff, score=.2):
@@ -12,7 +12,7 @@ def test_local_calendar_week_and_started_boundary():
     now = datetime.fromisoformat('2026-10-07T02:00:00+00:00')
     data = [fx(1, now.isoformat()), fx(2, '2026-10-07T03:00:00Z'),
             fx(3, '2026-10-13T06:59:59Z', .3), fx(4, '2026-10-13T07:00:00Z'),
-            fx(5, '2026-10-07T02:00:00'), fx(6, 'bad'), fx(7, '2026-10-08T12:00:00Z', .1499)]
+            fx(5, '2026-10-07T02:00:00'), fx(6, 'bad'), fx(7, '2026-10-08T12:00:00Z', STANDOUT_MIN_SCORE - 1e-4)]
     result = select_rolling_standouts(data, now=now, timezone_name='America/Vancouver')
     assert (result['start_date'], result['end_date']) == ('2026-10-06', '2026-10-12')
     assert [r['fixture_id'] for r in result['items']] == [3, 2]
