@@ -100,6 +100,12 @@ ELO_HUGE_GAP_MIN = 250  # Big dog: gap strictly above this (D27/D44, 2026-10-02;
 # 10 pts less (71% vs 81%, 3 seasons top flight). With +65 both win ~77% and Big
 # dogs rise 2,189 -> 2,628 (engine/eval/diagnostics/strength_home_adv.py).
 BIG_DOG_HOME_EDGE = 65
+# D166 (2026-12-05): the edge only demotes away favourites. Home favourites keep the
+# flat gap (Big dog > 250), away favourites need a flat gap > 315. D137's +65 for
+# home favourites promoted flat 185-250 home sides that won 72% (802 top-flight
+# matches) against 80% for the rest; away-only wins 80.1% on 1,506 Big dogs vs
+# 77.6% on 2,688 with D137 (2023-26 + live, engine/eval/diagnostics/big_dog_away_only.py).
+BIG_DOG_EDGE_MODE = "away_only"
 # D138: slight favourites (venue-adjusted gap 100 < g <= 250) split in two levels.
 # 3 seasons top flight: 100-175 won 51% (drew 26%), 175-250 won 62% (drew 23%).
 # Shown as a label only (owner: no "x in 10" on strength).
@@ -573,7 +579,8 @@ def _load_elo_gap_group_record(
     """How favourites like the Strength shortlist actually finished.
 
     Same population rules as _build_elo_gap_shortlist: pre-match flat Elo gap,
-    venue-adjusted by BIG_DOG_HOME_EDGE (D137), strictly above gap_min, in leagues whose upset rate is ≤ max_upset over
+    venue-adjusted by venue_gap (D166: away favourites lose BIG_DOG_HOME_EDGE),
+    strictly above gap_min, in leagues whose upset rate is ≤ max_upset over
     enough history. Used for "favourites like this won X in 10" copy instead
     of a per-match win %, which did not separate stronger from weaker
     favourites (numbers audit §5).
@@ -591,8 +598,8 @@ def _load_elo_gap_group_record(
                     COALESCE(rf.country_name, '') AS country,
                     f.goals_for AS home_goals,
                     f.goals_against AS away_goals,
-                    COALESCE(eh.rating_before_flat, eh.rating_before) + %s
-                      - COALESCE(ea.rating_before_flat, ea.rating_before) AS diff
+                    COALESCE(eh.rating_before_flat, eh.rating_before)
+                      - COALESCE(ea.rating_before_flat, ea.rating_before) AS flat_diff
                 FROM raw.engine_head_to_head f
                 JOIN raw.fact_fixtures rf ON rf.fixture_id = f.fixture_id
                 JOIN elo.team_elo_history eh
@@ -600,6 +607,12 @@ def _load_elo_gap_group_record(
                 JOIN elo.team_elo_history ea
                   ON ea.fixture_id = f.fixture_id AND ea.team_id = f.opponent_id
                 WHERE f.is_played AND f.is_home
+            ),
+            adjusted AS (
+                -- D166: only an away favourite's gap shrinks by the home edge.
+                SELECT *, CASE WHEN flat_diff >= 0 THEN flat_diff
+                               ELSE LEAST(flat_diff + %s, 0) END AS diff
+                FROM matches
             )
             SELECT league, country,
                    COUNT(*) AS matches,
@@ -608,7 +621,7 @@ def _load_elo_gap_group_record(
                             THEN 1 ELSE 0 END) AS won,
                    SUM(CASE WHEN home_goals = away_goals THEN 1 ELSE 0 END) AS drew,
                    _ELO_BAND_SQL AS band
-            FROM matches
+            FROM adjusted
             WHERE ABS(diff) > %s
             GROUP BY league, country, band
         """.replace("_ELO_BAND_SQL", _elo_band_sql()), (BIG_DOG_HOME_EDGE, gap_min))
@@ -1694,8 +1707,8 @@ def dc_favourite_win(fixture: dict, favourite: str | None) -> float | None:
 
 
 def venue_gap(flat_gap: float, favourite_is_home: bool) -> float:
-    """D137 Big dog gap: the home side counts BIG_DOG_HOME_EDGE Elo points stronger."""
-    return flat_gap + BIG_DOG_HOME_EDGE if favourite_is_home else flat_gap - BIG_DOG_HOME_EDGE
+    """D166 Big dog gap: an away favourite loses BIG_DOG_HOME_EDGE; a home one keeps its flat gap."""
+    return flat_gap if favourite_is_home else flat_gap - BIG_DOG_HOME_EDGE
 
 
 def _build_elo_gap_shortlist(
@@ -1727,9 +1740,9 @@ def _build_elo_gap_shortlist(
             if volatility["upset_rate"] > ELO_LOW_VOLATILITY_MAX:
                 continue
 
-        # D137: a home favourite can qualify from a flat gap down to 250 - edge.
+        # D166: no favourite qualifies from a flat gap at or below 250.
         mismatch = [m for m in fixture.get("mismatch", [])
-                    if (m.get("gap") or 0) > ELO_HUGE_GAP_MIN - BIG_DOG_HOME_EDGE]
+                    if (m.get("gap") or 0) > ELO_HUGE_GAP_MIN]
         if not mismatch:
             continue
         flat_gap = max(m["gap"] for m in mismatch)
@@ -1765,7 +1778,7 @@ def _build_elo_gap_shortlist(
             "country": fixture.get("country", ""),
             "favourite": favourite,
             "underdog": underdog,
-            "elo_gap": gap,                 # D137 venue-adjusted
+            "elo_gap": gap,                 # D166 venue-adjusted (away favourites - edge)
             "elo_gap_flat": flat_gap,
             "gap_bin": f">{ELO_HUGE_GAP_MIN}",
             "league_upset_rate": volatility["upset_rate"],
@@ -2393,6 +2406,7 @@ def save_slips(
             "bounds_near_threshold_floor": BOUNDS_NEAR_THRESHOLD_FLOOR,
             "elo_huge_gap_min": ELO_HUGE_GAP_MIN,
             "big_dog_home_edge": BIG_DOG_HOME_EDGE,
+            "big_dog_edge_mode": BIG_DOG_EDGE_MODE,
             "elo_low_volatility_max": ELO_LOW_VOLATILITY_MAX,
             "duo": DUO_THRESHOLD,
             "trio": TRIO_THRESHOLD,
