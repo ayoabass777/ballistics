@@ -345,7 +345,8 @@ _DC_POOL_EXCLUDED = {"Match Under 4.5"}
 # D169: each match's preview pick. Likely first: the consensus market with the
 # highest chance that meets the standout rule (70%, +8 over the league), else
 # the most likely single source at 70%+ above its league rate: a Dixon-Coles
-# or Mismatch market, or a team record (owner: "It could be team pattern too").
+# or Mismatch market, or a team record at +8 or more (owner: "It could be team
+# pattern too"; "go with 8").
 # Never the biggest gap.
 MATCH_PICK_FALLBACK_MODELS = ("dixon_coles", "mismatch")
 
@@ -978,7 +979,10 @@ def match_pick(cons: dict, patterns: list[dict] = ()) -> dict | None:
                              "n_models": 1, "models": {model: p}})
         for p in patterns:
             rate, base = p.get("shrunk_rate"), p.get("base_rate")
-            if rate is None or base is None or rate < STANDOUT_MIN_PROBABILITY or rate <= base:
+            # A team record is one team's past games, so it needs the same
+            # +8 over the league as consensus (owner, 2026-12-06: "go with 8").
+            if (rate is None or base is None or rate < STANDOUT_MIN_PROBABILITY
+                    or rate - float(base) < STANDOUT_MIN_SCORE - 1e-12):
                 continue
             best.append({"list": "patterns", "source": "pattern",
                          **{k: p.get(k) for k in ("team", "event", "context", "k", "n", "market")},

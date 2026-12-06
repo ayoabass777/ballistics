@@ -69,3 +69,12 @@ def test_consensus_still_beats_a_more_likely_pattern():
     pats = [{"team": "A", "event": "score_1goal", "context": "all", "k": 17, "n": 17,
              "shrunk_rate": 0.93, "base_rate": 0.70}]
     assert match_pick(cons, pats)["source"] == "consensus"
+
+
+def test_team_record_needs_eight_points_over_the_league():
+    cons = {"Match Over 1.5": c(0.74, 0.72, {"dixon_coles": 0.74}, scored=False)}
+    near = [{"team": "A", "event": "Under_4_5", "context": "all", "k": 16, "n": 17,
+             "shrunk_rate": 0.93, "base_rate": 0.88}]                    # +5: not enough
+    assert match_pick(cons, near)["source"] == "dixon_coles"
+    clear = [{**near[0], "base_rate": 0.85}]                             # +8
+    assert match_pick(cons, clear)["source"] == "pattern"
