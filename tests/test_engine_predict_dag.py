@@ -101,6 +101,7 @@ def test_models_still_wait_for_dbt_and_mismatch_for_elo(dag):
 def test_consensus_runs_after_the_gate_only(dag):
     assert dag.get_task("consensus").upstream_task_ids == {"wait_for_quorum"}
     assert dag.get_task("verify_daily_shortlists").upstream_task_ids == {"consensus"}
+    assert dag.get_task("capture_odds").upstream_task_ids == {"consensus"}
 
 
 def test_gate_is_a_rescheduling_sensor_with_a_timeout(dag):

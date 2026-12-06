@@ -7,6 +7,7 @@
 -- exception is api_league_id, kept while engine calibration maps, league
 -- clustering and the Big dog state are keyed on it. Remove it once those
 -- move to league_id.
+-- api_fixture_id is kept so the engine can join API-Football /odds (D170).
 --
 -- LEFT joins on purpose: a fixture whose league season or team is not yet in
 -- the dimensions still appears (with NULL ids) instead of silently vanishing.
@@ -55,6 +56,7 @@ fixtures as (
 
 select
     rf.fixture_id,
+    rf.api_fixture_id,
     lc.league_season_id,
     lc.league_id,
     rf.api_league_id,
