@@ -270,6 +270,10 @@ DISCOVER_GOALS_WEIGHT = 1.0  # D128: was 0.76 (D71); the D127 league blend now m
 # 0.11 keeps the old 0.15 single-model volume (Oct 27-Dec 4 replay: 23.8 vs
 # 22.4 standouts/day; hit 66.9% vs 60.6%, +24.3 vs +17.9 pts over league).
 STANDOUT_MIN_SCORE = 0.11  # was 0.15 (D78), inclusive
+# D168 (owner, 2026-12-06): a standout must also be likely, not just unusual:
+# consensus chance >= 70%. Replay with gap >= 0.11: 5.1 standouts/day hitting
+# 82% (+23 pts over league), vs 23.8/day at 67% (+24) without the floor.
+STANDOUT_MIN_PROBABILITY = 0.70
 ELO_GAP_BANDS = ((250, 300), (300, 400), (400, None))   # (lower excl., upper incl.)
 ELO_BAND_MIN_MATCHES = 100        # thinner band → fall back to the overall group rate
 # D136 (shadow, not user-facing): Dixon-Coles cross-check on Big dogs. Backtest
@@ -1052,7 +1056,9 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
                 league_win_rate=s and s["league_win_rate"],
                 league_win_context=s and s["league_win_context"],
                 discover_score=round(s["score"], 4) if s else None)
-        ranked = sorted((c for c in cands if c.get("standout_eligible")), key=lambda c: (
+        ranked = sorted((c for c in cands if c.get("standout_eligible")
+                         and (c.get("consensus") or {}).get("probability", 0)
+                         >= STANDOUT_MIN_PROBABILITY), key=lambda c: (
             c["score"], -_DISCOVER_PRIORITY[c["list"]],
             c.get("team") == fav), reverse=True)
         # Apply the threshold before presentation rounding; tolerate only float noise.
@@ -1181,6 +1187,7 @@ def select_rolling_standouts(analysis: list[dict], *,
             "start_date": first_day.isoformat(),
             "end_date": (first_day + timedelta(days=6)).isoformat(),
             "end_exclusive": end.isoformat(), "minimum_score": STANDOUT_MIN_SCORE,
+            "minimum_probability": STANDOUT_MIN_PROBABILITY,
             "count": len(items), "items": items}
 
 
