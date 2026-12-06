@@ -1,6 +1,6 @@
 # UI data contract
 
-2026-12-05 — D168 Discover export. `discover_pick` and `discover_sections` items gain `market`, `standout_eligible` and `consensus` ({market, probability, models: {model: chance}, n_models, league_rate, league_gap, league_comparison, scored}); `score` is the consensus gap when `standout_eligible`. Goals items' `probability` and `league_rate` are now the consensus values. `dixon_coles` rows gain `rho`. `standouts.minimum_score` is 0.11. List names and the API pick fields are unchanged.
+2026-12-05 — D168 Discover export. `discover_pick` and `discover_sections` items gain `market`, `standout_eligible` and `consensus` ({market, probability, models: {model: chance}, n_models, league_rate, league_gap, league_comparison, scored}); `score` is the consensus gap when `standout_eligible`. Goals items' `probability` and `league_rate` are now the consensus values. `dixon_coles` rows gain `rho`. `standouts.minimum_score` is 0.08 and new `standouts.minimum_probability` is 0.70 (a standout's `consensus.probability` is at least this). List names and the API pick fields are unchanged.
 
 2026-12-05 — D167 Bayesian rows. `bayesian` rows (and Bayesian beliefs) gain `prior_centre`, `prior_strength`, `longrun_k`, `longrun_n`; `posterior*` values use the long-run prior. Discover pattern items gain `prior_centre`; `prior_matches` is at least the event's prior strength. Belief cache key changes, so cached beliefs are rebuilt once.
 

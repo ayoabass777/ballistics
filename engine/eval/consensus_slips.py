@@ -266,10 +266,13 @@ PATTERN_PRIOR_CAP = 30
 PATTERN_PRIOR_MIN_TEAMS = 10
 PATTERN_PRIOR_MIN_GAMES = 5
 DISCOVER_GOALS_WEIGHT = 1.0  # D128: was 0.76 (D71); the D127 league blend now makes goals gaps honest (re-measured 1.01 at 70%+)
-# D168: consensus gap (mean calibrated chance over models - league rate).
-# 0.11 keeps the old 0.15 single-model volume (Oct 27-Dec 4 replay: 23.8 vs
-# 22.4 standouts/day; hit 66.9% vs 60.6%, +24.3 vs +17.9 pts over league).
-STANDOUT_MIN_SCORE = 0.11  # was 0.15 (D78), inclusive
+# D168 (owner, 2026-12-06: "more in favour of the likelihood"): a standout is
+# likely first, a little unusual second: consensus chance >= 70% and >= 8 pts
+# above the league rate; the fixture's qualifying market with the biggest gap.
+# Replay Oct 27-Dec 4, every market: 20.6 standouts/day hitting 83%, +20 pts
+# over league; gap-only (+11, any chance) gave 23.8/day at 67%.
+STANDOUT_MIN_SCORE = 0.08  # was 0.15 (D78), inclusive
+STANDOUT_MIN_PROBABILITY = 0.70
 ELO_GAP_BANDS = ((250, 300), (300, 400), (400, None))   # (lower excl., upper incl.)
 ELO_BAND_MIN_MATCHES = 100        # thinner band → fall back to the overall group rate
 # D136 (shadow, not user-facing): Dixon-Coles cross-check on Big dogs. Backtest
@@ -1052,7 +1055,9 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
                 league_win_rate=s and s["league_win_rate"],
                 league_win_context=s and s["league_win_context"],
                 discover_score=round(s["score"], 4) if s else None)
-        ranked = sorted((c for c in cands if c.get("standout_eligible")), key=lambda c: (
+        ranked = sorted((c for c in cands if c.get("standout_eligible")
+                         and (c.get("consensus") or {}).get("probability", 0)
+                         >= STANDOUT_MIN_PROBABILITY), key=lambda c: (
             c["score"], -_DISCOVER_PRIORITY[c["list"]],
             c.get("team") == fav), reverse=True)
         # Apply the threshold before presentation rounding; tolerate only float noise.
@@ -1181,6 +1186,7 @@ def select_rolling_standouts(analysis: list[dict], *,
             "start_date": first_day.isoformat(),
             "end_date": (first_day + timedelta(days=6)).isoformat(),
             "end_exclusive": end.isoformat(), "minimum_score": STANDOUT_MIN_SCORE,
+            "minimum_probability": STANDOUT_MIN_PROBABILITY,
             "count": len(items), "items": items}
 
 
