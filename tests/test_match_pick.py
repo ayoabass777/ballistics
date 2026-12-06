@@ -1,0 +1,54 @@
+"""D169: each match leads with its most likely qualifying market, not the biggest gap."""
+import numpy as np
+
+from engine.api.discover import leading_pick, snapshot
+from engine.eval.consensus_slips import _normalise_market, match_pick
+from engine.eval.predict_dixon_coles import markets_from_matrix
+
+
+def c(prob, league, models, scored=True):
+    return {"probability": prob, "_prob": prob, "league_rate": league,
+            "league_gap": round(prob - league, 4), "_gap": prob - league,
+            "models": models, "n_models": len(models), "scored": scored,
+            "league_comparison": "above"}
+
+
+def test_consensus_pick_is_most_likely_not_biggest_gap():
+    cons = {"A Win": c(0.72, 0.45, {"dixon_coles": 0.75, "bayesian": 0.69}),          # gap +27
+            "A Double Chance": c(0.88, 0.70, {"dixon_coles": 0.9, "bayesian": 0.86}),  # gap +18
+            "Match Under 4.5": c(0.93, 0.88, {"dixon_coles": 0.93, "bayesian": 0.93})}  # gap +5: fails +8
+    p = match_pick(cons)
+    assert (p["market"], p["source"]) == ("A Double Chance", "consensus")
+
+
+def test_falls_back_to_single_model_when_no_consensus_market_qualifies():
+    cons = {"A Win": c(0.66, 0.45, {"dixon_coles": 0.62, "mismatch": 0.70}),          # consensus < 70%
+            "Match Under 4.5": c(0.90, 0.86, {"dixon_coles": 0.90}, scored=False),
+            "Match Over 1.5": c(0.74, 0.76, {"dixon_coles": 0.74}, scored=False)}     # below league
+    p = match_pick(cons)
+    assert (p["market"], p["source"], p["probability"]) == ("Match Under 4.5", "dixon_coles", 0.90)
+
+
+def test_bayesian_alone_never_backs_the_fallback():
+    assert match_pick({"A Win": c(0.80, 0.45, {"bayesian": 0.80}, scored=False)}) is None
+
+
+def test_dc_prices_under_4_5_but_keeps_it_out_of_the_pool():
+    P = np.full((10, 10), 0.01)
+    m = markets_from_matrix(P / P.sum(), "A", "B")
+    assert 0 < m["Match Under 4.5"] < 1 and m["Match Under 4.5"] > m["Match Under 3.5"]
+    assert _normalise_market("dixon_coles", "Match Under 4.5") is None
+    assert _normalise_market("dixon_coles", "Match Under 3.5") == "Match Under 3.5"
+
+
+def test_snapshot_carries_the_pick_and_matches_preview_uses_it():
+    f = {"fixture_id": 1, "home": "A", "away": "B", "kickoff": "2026-12-06T15:00:00+00:00",
+         "discover_sections_consensus": {"goals": {"list": "goals", "market": "Match Over 2.5",
+                                                   "probability": 0.7, "score": 0.2}},
+         "match_pick_consensus": {"list": "goals", "source": "consensus",
+                                  "market": "A Double Chance", "probability": 0.88}}
+    data = snapshot(f, suffix="_consensus")
+    assert leading_pick(data)["market"] == "A Double Chance"
+    assert "preview" not in snapshot(f)                     # public list unchanged
+    f["match_pick_consensus"] = None
+    assert leading_pick(snapshot(f, suffix="_consensus")) is None

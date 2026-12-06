@@ -281,6 +281,7 @@ def markets_from_matrix(P: np.ndarray, home_name: str, away_name: str) -> dict[s
         "Match Under 2.5": float(P[total < 2.5].sum()),
         "Match Over 3.5": float(P[total > 3.5].sum()),
         "Match Under 3.5": float(P[total < 3.5].sum()),
+        "Match Under 4.5": float(P[total < 4.5].sum()),
         f"{home_name} Over 0.5": float(1.0 - P[0, :].sum()),
         f"{home_name} Over 1.5": float(P[2:, :].sum()),
         f"{away_name} Over 0.5": float(1.0 - P[:, 0].sum()),

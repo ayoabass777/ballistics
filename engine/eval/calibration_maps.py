@@ -35,6 +35,7 @@ DC_MATCH_MARKET_KEYS = {
     "Match Over 3.5": "dixon_coles_over_3_5",
     "Match Under 2.5": "dixon_coles_under_2_5",
     "Match Under 3.5": "dixon_coles_under_3_5",
+    "Match Under 4.5": "dixon_coles_under_4_5",
     "BTTS Yes": "dixon_coles_btts",
     "Match Goals 1-4": DC_BOUNDS_1_4_KEY,
 }
