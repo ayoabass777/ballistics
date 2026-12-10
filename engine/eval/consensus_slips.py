@@ -1040,8 +1040,12 @@ def discover_candidates(fixture: dict, strength: dict | None,
         c = cons.get(market) if market else None
         # The record is the card's evidence, so it must point the same way as
         # the market: a 1/7 win record never carries a "Win" consensus score.
+        # D171: and it must hold up on the numbers the card shows (this
+        # season's k/n vs the league), so a 2/6 win record never carries a
+        # strong "Win" consensus; it is scored on its record instead.
         record_gap = shrunk - float(base)
-        scored = bool(c and c["scored"]) and record_gap > 0
+        record_ok = record_gap > 0 and record_holds_up(p)
+        scored = bool(c and c["scored"]) and record_ok
         out.append({"list": "patterns",
                     "score": c["_gap"] if scored else record_gap,
                     "team": p.get("team"), "event": p.get("event"),
@@ -1050,7 +1054,7 @@ def discover_candidates(fixture: dict, strength: dict | None,
                     "prior_matches": m, "prior_centre": round(centre, 4),
                     "league_comparison": p.get("league_comparison"),
                     "market": market,
-                    **_consensus_fields(c if record_gap > 0 else None)})
+                    **_consensus_fields(c if record_ok else None)})
     if strength:
         rec = elo_league_record(group, fixture.get("league"), fixture.get("country"))
         league = league_win_rate(fixture, strength.get("favourite"), rates)
@@ -1207,17 +1211,36 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
             fav, strength.get("favourite") if strength else None)
 
 
+RECORD_CHECK_PRIOR = 15.0      # pre-D167 Beta prior strength, centred on the league
+RECORD_CHECK_CONFIDENCE = 0.75
+
+
+def record_holds_up(p: dict) -> bool:
+    """D171: the shown record (this season's k/n) is above the league on its own
+    numbers: P(rate > league base) >= 0.75 under a Beta prior of 15 matches at the
+    league base. The engine's own confidence also uses the team's long-run record
+    (D167), which lets Larisa's Won 2/6 (13/19 before this season) pass."""
+    k, n, base = p.get("k"), p.get("n"), p.get("base_rate")
+    if k is None or not n or base is None or not 0 < float(base) < 1 or k / n <= float(base):
+        return False
+    from scipy.special import betainc
+    base = float(base)
+    a = RECORD_CHECK_PRIOR * base + k
+    b = RECORD_CHECK_PRIOR * (1 - base) + (n - k)
+    return 1.0 - float(betainc(a, b, base)) >= RECORD_CHECK_CONFIDENCE
+
+
 def consensus_pattern_scores(fixture: dict, cons: dict) -> dict:
     """D171: {(side, event, context): consensus chance} for the team records
     whose market meets the standout rule (chance >= 70%, >= 8 pts over the
-    league). A record only carries its market when it sits above its league
-    base itself (same rule as Discover, D168)."""
+    league). A record only carries its market when it holds up on its own
+    season numbers (record_holds_up, same rule as Discover)."""
     out = {}
     for p in fixture.get("bayesian") or []:
         market = event_market(p.get("event"), p.get("team"), fixture)
         c = cons.get(market) if market else None
         base, k, n = p.get("base_rate"), p.get("k"), p.get("n")
-        if (not c or not c["scored"] or base is None or not n or k / n <= float(base)
+        if (not c or not c["scored"] or base is None or not n or not record_holds_up(p)
                 or c["_prob"] < STANDOUT_MIN_PROBABILITY - 1e-12
                 or c["_gap"] < STANDOUT_MIN_SCORE - 1e-12):
             continue

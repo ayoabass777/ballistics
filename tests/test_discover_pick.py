@@ -2,6 +2,7 @@
 import pytest
 
 from engine.eval.consensus_slips import (
+    record_holds_up,
     _build_elo_gap_shortlist,
     aggregate_elo_gap_group,
     league_big_dogs_trusted,
@@ -26,9 +27,10 @@ def _consensus_inputs(monkeypatch):
 
 def belief(team, event, prob, k=9, n=10, base=0.4, side="home", comparison="well_above"):
     """A primary Bayesian row: a team record and the model's calibrated chance."""
-    return {"team": team, "event": event, "context": side, "side": side, "k": k, "n": n,
-            "base_rate": base, "league_comparison": comparison, "primary": True,
-            "posterior_raw": prob, "posterior_calibrated": prob}
+    return with_posterior({"team": team, "event": event, "context": side, "side": side, "k": k, "n": n,
+                           "base_rate": base, "league_comparison": comparison, "primary": True,
+                           "display_eligible": True,
+                           "posterior_raw": prob, "posterior_calibrated": prob})
 
 LG = "Czech Liga (Czech-Republic)"
 RATES = {(LG, "win", "all"): {"rate": 0.394, "rows": 288},
@@ -53,9 +55,18 @@ def fixture(**kw):
 
 
 def pattern(team, event, k, n, base, comparison="well_above", eligible=True):
-    return {"team": team, "event": event, "context": "all", "k": k, "n": n,
-            "base_rate": base, "league_comparison": comparison,
-            "display_eligible": eligible}
+    return with_posterior({"team": team, "event": event, "context": "all", "k": k, "n": n,
+                           "base_rate": base, "league_comparison": comparison,
+                           "display_eligible": eligible})
+
+def with_posterior(row, prior=15.0):
+    """Fields real Bayesian rows carry, so the D171 record test can run."""
+    k, n, base = row["k"], row["n"], row["base_rate"]
+    if base is None or not n:
+        return row
+    return {**row, "alpha": prior * base + k, "beta": prior * (1 - base) + n - k,
+            "league_gap": round(k / n - base, 4)}
+
 
 
 def test_band_rate_used_and_thin_band_falls_back():
@@ -403,3 +414,19 @@ def test_standout_needs_seventy_percent_consensus(prob, qualifies):
     attach_discover_picks([fx], [], None, rates)
     assert (fx["discover_pick"] is not None) is qualifies
     assert fx["discover_sections"]["patterns"]["market"] == "Zlin Win"   # section either way
+
+
+def test_weak_record_does_not_carry_a_strong_market():
+    """D171: Won 2/6 (league 20%) never rides on a strong Win consensus."""
+    rates = {(LG, "win", "away"): {"rate": 0.20, "rows": 144}}
+    weak = belief("Slavia Praha", "win", 0.60, k=2, n=6, base=0.20, side="away")
+    # the engine is ~99% sure Larisa beats the league (long-run 13/19); the card's 2/6 is not
+    weak.update(alpha=10.681, beta=15.319, league_confidence=0.9929)
+    assert not record_holds_up(weak)
+    assert record_holds_up({"k": 5, "n": 6, "base_rate": 0.20})
+    fx = fixture(_dc={"Slavia Praha Win": 0.80}, bayesian=[weak],
+                 mismatch=[{"market": "Slavia Praha Win", "gap": 501}])
+    attach_discover_picks([fx], [], None, rates)
+    item = fx["discover_sections"].get("patterns")
+    assert item is None or (item["consensus"] is None and not item["standout_eligible"])
+    assert fx["discover_pick"] is None

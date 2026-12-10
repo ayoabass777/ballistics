@@ -45,16 +45,19 @@ def test_records_still_have_to_qualify():
 
 def test_scores_need_a_scored_market_and_a_record_above_base():
     fixture = {"home": "Ajax", "away": "PSV", "bayesian": [
-        {"side": "home", "team": "Ajax", "event": "win", "context": "home", "k": 8, "n": 10, "base_rate": 0.45},
+        {"side": "home", "team": "Ajax", "event": "win", "context": "home", "k": 9, "n": 10, "base_rate": 0.45},
         {"side": "home", "team": "Ajax", "event": "unbeaten", "context": "all", "k": 5, "n": 10, "base_rate": 0.70},
         {"side": "away", "team": "PSV", "event": "concede_1", "context": "away", "k": 9, "n": 10, "base_rate": 0.6},
         {"side": "away", "team": "PSV", "event": "draw", "context": "away", "k": 6, "n": 10, "base_rate": 0.25}]}
-    fixture["bayesian"].append({"side": "away", "team": "PSV", "event": "win", "context": "away",
-                                "k": 5, "n": 10, "base_rate": 0.3})
+    fixture["bayesian"] += [{"side": "away", "team": "PSV", "event": "win", "context": "away",
+                             "k": 7, "n": 10, "base_rate": 0.3},
+                            {"side": "away", "team": "PSV", "event": "unbeaten", "context": "all",   # 2/6-style
+                             "k": 4, "n": 10, "base_rate": 0.35}]
     cons = {"Ajax Win": {"scored": True, "_prob": 0.74, "_gap": 0.2},
             "Ajax Double Chance": {"scored": True, "_prob": 0.9, "_gap": 0.1},   # record below base
             "Ajax Over 0.5": {"scored": False, "_prob": 0.9, "_gap": 0.3},       # one model
-            "PSV Win": {"scored": True, "_prob": 0.6, "_gap": 0.3}}              # under 70%
+            "PSV Win": {"scored": True, "_prob": 0.6, "_gap": 0.3},              # under 70%
+            "PSV Double Chance": {"scored": True, "_prob": 0.9, "_gap": 0.3}}    # record too weak
     assert consensus_pattern_scores(fixture, cons) == {("home", "win", "home"): 0.74}
 
     cons["Ajax Win"]["_gap"] = 0.05                                               # under +8

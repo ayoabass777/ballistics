@@ -32,9 +32,19 @@ LK = "L (C)"
 
 
 def belief(team, event, prob, k=9, n=10, base=0.35, side="away"):
-    return {"team": team, "event": event, "context": side, "side": side, "k": k, "n": n,
-            "base_rate": base, "league_comparison": "well_above", "primary": True,
-            "posterior_raw": prob, "posterior_calibrated": prob}
+    return with_posterior({"team": team, "event": event, "context": side, "side": side, "k": k, "n": n,
+                           "base_rate": base, "league_comparison": "well_above", "primary": True,
+                           "display_eligible": True,
+                           "posterior_raw": prob, "posterior_calibrated": prob})
+
+def with_posterior(row, prior=15.0):
+    """Fields real Bayesian rows carry, so the D171 record test can run."""
+    k, n, base = row["k"], row["n"], row["base_rate"]
+    if base is None or not n:
+        return row
+    return {**row, "alpha": prior * base + k, "beta": prior * (1 - base) + n - k,
+            "league_gap": round(k / n - base, 4)}
+
 
 
 def fx(fid, kickoff="2026-10-08T12:00:00Z", **kw):
