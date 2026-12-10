@@ -28,7 +28,8 @@ def fixture():
             "_dc": {"Zlin Double Chance": 0.80, "Match Over 2.5": 0.45},
             "bayesian": [{"team": "Zlin", "event": "unbeaten", "context": "home", "side": "home",
                           "k": 9, "n": 10, "base_rate": 0.6, "league_comparison": "well_above",
-                          "primary": True, "posterior_raw": 0.80, "posterior_calibrated": 0.80}]}
+                          "primary": True, "posterior_raw": 0.80, "posterior_calibrated": 0.80,
+                          "alpha": 18.0, "beta": 7.0, "league_gap": 0.3}]}
 
 
 RATES = {(LG, "unbeaten", "home"): {"rate": 0.60, "rows": 144},

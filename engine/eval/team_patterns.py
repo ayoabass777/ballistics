@@ -17,6 +17,12 @@ Top slots rank by |league gap|; confidence breaks ties.
 
 Output per view ("venue": home team at home, away team away; "all": both
 teams all venues): top_results, top_attack_defence, also (max 3), see_all.
+Consensus variant (owners, D171): ``scores`` maps (side, event, context) to the
+consensus chance of the market the record stands for, for records whose market
+meets the standout rule (70%, +8 over the league; D168). The same records
+qualify. Those records rank first, most likely first (D169); every other record
+(no market, e.g. Led at half-time, or a market below the rule) ranks as before.
+
 Records carry display fields only -- no posterior, Beta parameters, gap or
 confidence (D115: nothing that exposes the engine).
 """
@@ -131,8 +137,15 @@ def _top_ok(r: dict) -> bool:
     return _team_event(r["event"]) and _qualifies(r)
 
 
-def _top_key(r: dict):
-    return (_gap(r), _confidence(r) or 0.0, r["n"])
+def _top_key(r: dict, scores: dict | None = None):
+    return (*_score(r, scores), _gap(r), _confidence(r) or 0.0, r["n"])
+
+
+def _score(r: dict, scores: dict | None) -> tuple[int, float]:
+    """(tier, value): records on a standout-grade consensus market first, by its
+    chance (consensus variant); every other record by its league gap."""
+    s = (scores or {}).get((r["side"], r["event"], r.get("context")))
+    return (1, float(s)) if s is not None else (0, _gap(r))
 
 
 def _dedupe_ladders(rows: list[dict]) -> list[dict]:
@@ -179,7 +192,7 @@ def _public(r: dict) -> dict:
     }
 
 
-def _pick_attack_defence(cands: list[dict]) -> list[dict]:
+def _pick_attack_defence(cands: list[dict], scores: dict | None = None) -> list[dict]:
     """Best corresponding pair across the two teams, else the best single."""
     by_side_event = {(r["side"], r["event"]): r for r in cands}
     best_pair, best_score = None, None
@@ -189,15 +202,16 @@ def _pick_attack_defence(cands: list[dict]) -> list[dict]:
         other = by_side_event.get(("away", CORRESPONDING.get(r["event"])))
         if other is None:
             continue
-        score = (_gap(r) + _gap(other), min(_top_key(r), _top_key(other)))
+        a, b = _score(r, scores), _score(other, scores)
+        score = (a[0] + b[0], a[1] + b[1], min(_top_key(r, scores), _top_key(other, scores)))
         if best_score is None or score > best_score:
             best_pair, best_score = [r, other], score
     if best_pair:
         return best_pair
-    return [max(cands, key=_top_key)] if cands else []
+    return [max(cands, key=lambda r: _top_key(r, scores))] if cands else []
 
 
-def select_view(rows: list[dict]) -> dict:
+def select_view(rows: list[dict], scores: dict | None = None) -> dict:
     """Top Results, Top Attack/defence, Also and See all for one view."""
     qualified = [r for r in rows if _qualifies(r)]
 
@@ -208,10 +222,10 @@ def select_view(rows: list[dict]) -> dict:
         cands = [r for r in qualified
                  if r["side"] == side and r["event"] in RESULT_EVENTS and _top_ok(r)]
         if cands:
-            top_results.append(max(cands, key=_top_key))
+            top_results.append(max(cands, key=lambda r: _top_key(r, scores)))
 
     ad_cands = [r for r in qualified if r["event"] in ATTACK_DEFENCE_EVENTS and _top_ok(r)]
-    top_ad = _pick_attack_defence(ad_cands)
+    top_ad = _pick_attack_defence(ad_cands, scores)
 
     tops = top_results + top_ad
     used = {id(r) for r in tops}
@@ -226,7 +240,10 @@ def select_view(rows: list[dict]) -> dict:
         return top_gap is None or _gap(r) > top_gap
 
     rest = _dedupe_ladders([r for r in qualified if id(r) not in used and _not_shadowed(r)])
-    rest.sort(key=lambda r: (_rate(r), r["n"], _gap(r)), reverse=True)
+    if scores:
+        rest.sort(key=lambda r: _top_key(r, scores), reverse=True)
+    else:
+        rest.sort(key=lambda r: (_rate(r), r["n"], _gap(r)), reverse=True)
     return {
         "top_results": [_public(r) for r in top_results],
         "top_attack_defence": [_public(r) for r in top_ad],
@@ -239,7 +256,7 @@ def _venue_rows(rows: list[dict]) -> list[dict]:
     return [r for r in rows if r.get("context") == r.get("side")]
 
 
-def select_patterns(bayesian_rows: list[dict]) -> dict:
+def select_patterns(bayesian_rows: list[dict], scores: dict | None = None) -> dict:
     """Both views plus the view the page opens on (the engine's primary)."""
     rows = [r for r in bayesian_rows if r.get("event") and r.get("side") in ("home", "away")]
     venue, overall = _venue_rows(rows), [r for r in rows if r.get("context") == "all"]
@@ -247,8 +264,8 @@ def select_patterns(bayesian_rows: list[dict]) -> dict:
     default = "venue" if primary_venue == {"home", "away"} else "all"
     return {
         "default_view": default,
-        "venue": select_view(venue) if venue else None,
-        "all": select_view(overall),
+        "venue": select_view(venue, scores) if venue else None,
+        "all": select_view(overall, scores),
     }
 
 
