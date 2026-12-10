@@ -292,6 +292,14 @@ def discovery_for(sections, variant="default"):
     return sections.get(VARIANTS[variant]) or sections.get("discovery")
 
 
+def patterns_for(sections, variant="default"):
+    """Team patterns this reader sees: owners get the consensus ranking (D171)
+    when the run stored one, else the public selection."""
+    if variant == "consensus" and sections.get("patterns_consensus"):
+        return sections["patterns_consensus"]
+    return sections.get("patterns")
+
+
 def retain_matches_pattern(sections, variant="default"):
     """Preserve one selected historical highlight, without broadening eligibility."""
     from copy import deepcopy
@@ -300,17 +308,17 @@ def retain_matches_pattern(sections, variant="default"):
     data = discovery_for(sections, variant)
     pick = leading_pick(data)
     if not pick or pick.get("list") != "patterns":
-        return sections.get("patterns")
+        return patterns_for(sections, variant)
     fixture = (data or {}).get("fixture") or {}
     team, event, context = (pick.get(k) for k in ("team", "event", "context"))
     k, n = pick.get("k"), pick.get("n")
     if (not event or context not in ("home", "away", "all")
             or not isinstance(k, (int, float)) or not isinstance(n, (int, float))
             or not 0 <= k <= n or n <= 0 or team not in (fixture.get("home"), fixture.get("away"))):
-        return sections.get("patterns")
+        return patterns_for(sections, variant)
     side = "home" if team == fixture.get("home") else "away"
     view_key = "all" if context == "all" else "venue"
-    patterns = deepcopy(sections.get("patterns")) or {"default_view": view_key, "all": None, "venue": None}
+    patterns = deepcopy(patterns_for(sections, variant)) or {"default_view": view_key, "all": None, "venue": None}
     view = patterns.get(view_key) or {key: [] for key in ("top_results", "top_attack_defence", "also", "see_all")}
     patterns[view_key] = view
     patterns["default_view"] = view_key

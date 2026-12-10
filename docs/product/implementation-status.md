@@ -1,5 +1,7 @@
 # Implementation status
 
+2026-12-10 — D171 consensus-ranked match patterns on branch `engine/consensus-match-patterns`: `consensus_pattern_scores` and `patterns_consensus` in `consensus_slips.py` (`attach_discover_picks`, consensus mode), `scores` in `team_patterns.select_patterns`/`select_view`, `patterns_consensus` stored by `match_store.build_rows`, served by `match_detail.patterns_for` for `variant=consensus`. tests/test_patterns_consensus.py. From the first engine run after deploy; earlier runs fall back to the public patterns.
+
 2026-12-06 — D170 bookmaker odds capture on branch `engine/bookmaker-odds`: `engine/eval/bookmaker_odds.py` (`fair_markets`, `fetch_odds`, `capture`, `report`), migration `db/migrations/0006_bookmaker_odds.sql`, `capture_odds` DockerOperator in `engine_predict_dag.py` (after `consensus`, with `API_KEY`/`API_URL`). `api_fixture_id` added to dbt `fact_fixtures`. tests/test_bookmaker_odds.py; 776 tests pass. Parser checked against a live `/odds` page from staging. Not deployed.
 
 2026-12-06 — D169 likelihood-first match pick on branch `engine/match-pick-likelihood`: `match_pick` in `consensus_slips.py` (set in `attach_discover_picks`, consensus mode), `preview` in `engine/api/discover.py` `snapshot`/`leading_pick`; Match Under 4.5 in `markets_from_matrix`, `_DC_MATCH_EVENTS` and `calibration_maps.py`, excluded from the pool via `_DC_POOL_EXCLUDED`. tests/test_match_pick.py; 748 tests pass. Not deployed.

@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from engine.eval.team_patterns import attach_team_patterns
+from engine.eval.team_patterns import attach_team_patterns, select_patterns
 from engine.eval.predict_upcoming import _tier
 from engine.eval.goals_league_blend import blend_probability
 from engine.eval.predict_mismatch import predict_mismatch
@@ -1195,11 +1195,34 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
             [c for c in (cands if not legacy else discover_candidates(
                 fixture, strength, group, rates, pattern_priors=priors))
              if c["list"] == "patterns"])
+        if not legacy:
+            # D171: the owner's match page ranks team patterns the same way.
+            fixture["patterns" + (suffix or "_consensus")] = select_patterns(
+                fixture.get("bayesian") or [],
+                consensus_pattern_scores(fixture, market_consensus(fixture, rates)))
         fixture["discover_sections" + suffix] = section_picks(
             discover_candidates(fixture, strength, group, rates,
                                 goals_min_prob=DISCOVER_SECTION_DC_MIN_PROB,
                                 pattern_priors=priors, mode=mode),
             fav, strength.get("favourite") if strength else None)
+
+
+def consensus_pattern_scores(fixture: dict, cons: dict) -> dict:
+    """D171: {(side, event, context): consensus chance} for the team records
+    whose market meets the standout rule (chance >= 70%, >= 8 pts over the
+    league). A record only carries its market when it sits above its league
+    base itself (same rule as Discover, D168)."""
+    out = {}
+    for p in fixture.get("bayesian") or []:
+        market = event_market(p.get("event"), p.get("team"), fixture)
+        c = cons.get(market) if market else None
+        base, k, n = p.get("base_rate"), p.get("k"), p.get("n")
+        if (not c or not c["scored"] or base is None or not n or k / n <= float(base)
+                or c["_prob"] < STANDOUT_MIN_PROBABILITY - 1e-12
+                or c["_gap"] < STANDOUT_MIN_SCORE - 1e-12):
+            continue
+        out[(p.get("side"), p.get("event"), p.get("context"))] = c["_prob"]
+    return out
 
 
 def section_picks(cands: list[dict], fav: str | None,

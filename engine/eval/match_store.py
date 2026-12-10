@@ -64,7 +64,8 @@ def build_rows(output: dict) -> list[tuple[int, dict]]:
     # D168: the consensus Discover variant is stored beside the public one and
     # served to owner accounts only (engine/api/discover.py, variant=consensus).
     return [(fid, {**engine_sections(f, index), "discovery": snapshot(f),
-                   "discovery_consensus": snapshot(f, suffix="_consensus")})
+                   "discovery_consensus": snapshot(f, suffix="_consensus"),
+                   "patterns_consensus": f.get("patterns_consensus")})
             for fid, f in index["fixtures"].items()]
 
 
