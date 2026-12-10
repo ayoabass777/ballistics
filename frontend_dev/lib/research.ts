@@ -30,10 +30,13 @@ export const savedSchema = z.array(z.object({ card: cardSchema, saved_at: z.stri
 export type Saved = z.infer<typeof savedSchema>;
 export const eventLabels: Record<string, string> = { win: 'Won', loss: 'Lost', draw: 'Drew', unbeaten: 'Unbeaten', winless: 'Winless', goalless: 'Failed to score', clean_sheet: 'Clean sheet', score_1goal: 'Scored 1+', score_2goals: 'Scored 2+', concede_1: 'Conceded 1+', concede_2: 'Conceded 2+', BTTS: 'Both teams scored', halftime_win: 'Led at half-time' };
 export function eventLabel(event: string) { return eventLabels[event] || event.replace(/^(Over|Under)_(\d)_(\d)$/, '$1 $2.$3 goals'); }
+/** Team goal lines read as "to score" (owner, 2026-12-10): "Partizan Over 0.5" → "Partizan to score 1+ goal". */
+export function marketLabel(market: string) { return market.startsWith('Match ') ? market
+    : market.replace(/ Over 0\.5$/, ' to score 1+ goal').replace(/ Over 1\.5$/, ' to score 2+ goals'); }
 export function headline(card: Card) { const p = card.pick; if (!p)
     return `${card.home} vs ${card.away}`; if (p.list === 'strength')
     return `${p.favourite} · Big dog`; if (p.list === 'goals')
-    return `${p.market} · ${Math.round((p.probability ?? 0) * 100)}%`; return `${p.team} · ${eventLabel(p.event || '')} ${p.k}/${p.n}${p.context && p.context !== 'all' ? ` · ${p.context}` : ''}`; }
+    return `${marketLabel(p.market || '')} · ${Math.round((p.probability ?? 0) * 100)}%`; return `${p.team} · ${eventLabel(p.event || '')} ${p.k}/${p.n}${p.context && p.context !== 'all' ? ` · ${p.context}` : ''}`; }
 export function reason(card: Card) { return card.pick?.list === 'strength' ? `Clear strength advantage for ${card.pick.favourite}.` : headline(card); }
 export function stamp(value: string, timeZone?: string) { return new Intl.DateTimeFormat('en', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZoneName: 'short', timeZone }).format(new Date(value)); }
 /** Only internal research lists can be a match's return destination. */

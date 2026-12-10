@@ -20,7 +20,7 @@ export function finding(card: Card, pick: Pick = card.pick!): Omit<EvidenceOptio
         if (label.toLowerCase().startsWith(`${team.toLowerCase()} `)) { label = `Team ${label.slice(team.length + 1)}`; teamMarket = true; break; }
     }
     // The API uses both team Over 0.5 and team scores 1+ presentation labels.
-    label = label.replace(/^Team over 0\.5$/i, 'Team scores 1+').replace(/^Team over 1\.5$/i, 'Team scores 2+');
+    label = label.replace(/^Team over 0\.5$/i, 'Team to score 1+ goal').replace(/^Team over 1\.5$/i, 'Team to score 2+ goals');
     return { key: `goals:${label.toLowerCase()}`, label, group: teamMarket ? 'Goals outlook · Team goals' : 'Goals outlook · Match goals' };
 }
 
