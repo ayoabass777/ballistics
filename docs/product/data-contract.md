@@ -1,5 +1,7 @@
 # UI data contract
 
+2026-12-10 — D172: `raw.match_analysis` payload gains `goals_consensus` (same shape as `goals`; rows add `n_models`). `GET /api/match/{id}?variant=consensus` returns it as `goals` when present.
+
 2026-12-10 — D171: `raw.match_analysis` payload gains `patterns_consensus` (same shape as `patterns`). `GET /api/match/{id}?variant=consensus` returns it as `patterns` when present; the response shape is unchanged.
 
 2026-12-06 — D170 new tables, engine-internal (no API change). `raw.engine_market_chances` (run_ds, fixture_id, market, home, away, kickoff_utc, probability, n_models, models jsonb, league_rate, scored; PK run_ds+fixture_id+market) and `raw.bookmaker_odds` (run_ds, fixture_id, api_fixture_id, market, bookmaker_id, bookmaker, odds — null for Goals 1-4, which is derived from Exact Goals —, fair_prob, book_updated_at; PK run_ds+fixture_id+market+bookmaker_id). Market names match the consensus names (`{team} Win`, `{team} Double Chance`, `{team} Over 0.5/1.5`, `Match Over/Under x.5`, `Match Goals 1-4`, `BTTS Yes`). Each run replaces its own rows. `raw.fact_fixtures` gains `api_fixture_id` (not null, unique) so the engine can join `/odds` without reading `raw.raw_fixtures`.

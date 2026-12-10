@@ -1204,11 +1204,57 @@ def attach_discover_picks(analysis: list[dict], shortlist: list[dict],
             fixture["patterns" + (suffix or "_consensus")] = select_patterns(
                 fixture.get("bayesian") or [],
                 consensus_pattern_scores(fixture, market_consensus(fixture, rates)))
+            # D172: and its Goals outlook uses the same consensus chances.
+            fixture["goals" + (suffix or "_consensus")] = consensus_goals(
+                fixture, market_consensus(fixture, rates), rates)
         fixture["discover_sections" + suffix] = section_picks(
             discover_candidates(fixture, strength, group, rates,
                                 goals_min_prob=DISCOVER_SECTION_DC_MIN_PROB,
                                 pattern_priors=priors, mode=mode),
             fav, strength.get("favourite") if strength else None)
+
+
+GOALS_OUTLOOK_MAX = 3          # match page Goals outlook rows (= match_detail.GOALS_MAX)
+
+
+def consensus_goals(fixture: dict, cons: dict, rates: dict) -> dict | None:
+    """D172: the owner's match page Goals outlook. A goal market priced by
+    CONSENSUS_MIN_MODELS+ models shows its consensus chance; one only
+    Dixon-Coles prices keeps today's Dixon-Coles row. Markets that meet the
+    standout rule (consensus, 70%+, 8+ pts over the league) lead, most likely
+    first; the rest follow by chance. Under 4.5 stays off the page, as on the
+    public one. Same shape as match_detail.goals_section, plus n_models."""
+    rows = []
+    for m, c in cons.items():
+        if (m.endswith(" Win") or m.endswith(" Double Chance") or not c["scored"]
+                or m in _DC_POOL_EXCLUDED):
+            continue
+        ref = dc_league_rate(m, fixture, rates)
+        lead = (c["_prob"] >= STANDOUT_MIN_PROBABILITY - 1e-12 and c["_gap"] is not None
+                and c["_gap"] >= STANDOUT_MIN_SCORE - 1e-12)
+        comparable = c["league_comparison"] not in _NO_COMPARISON
+        rows.append({"market": m, "probability": round(c["_prob"], 2),
+                     "league_rate": round(c["league_rate"], 2) if comparable else None,
+                     "league_rate_context": ref and ref["context"] if comparable else None,
+                     "league_comparison": c["league_comparison"],
+                     "n_models": c["n_models"], "_lead": lead})
+    for r in fixture.get("dixon_coles") or []:
+        m = str(r.get("market", ""))
+        if m.endswith(" Win") or (cons.get(m) or {}).get("scored"):
+            continue
+        comparable = r.get("league_comparison") not in _NO_COMPARISON
+        rows.append({"market": m, "probability": round(float(r["probability"]), 2),
+                     "league_rate": (round(r["league_rate"], 2) if comparable
+                                     and r.get("league_rate") is not None else None),
+                     "league_rate_context": r.get("league_rate_context") if comparable else None,
+                     "league_comparison": r.get("league_comparison"), "n_models": 1,
+                     "_lead": False})
+    if not rows:
+        return None
+    rows.sort(key=lambda r: (r["_lead"], r["probability"], r["n_models"]), reverse=True)
+    rows = [{k: v for k, v in r.items() if k != "_lead"} for r in rows[:GOALS_OUTLOOK_MAX]]
+    return {"rows": rows,
+            "nothing_stands_out": all(r["league_comparison"] == "typical" for r in rows)}
 
 
 RECORD_CHECK_PRIOR = 15.0      # pre-D167 Beta prior strength, centred on the league
