@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pickSchema, eventLabel as patternLabel } from './research';
+import { pickSchema, eventLabel as patternLabel, marketLabel } from './research';
 // Live scores (docs/live_scores.md, phase 1). The forecast never changes after
 // kickoff (D152); this file compares it with the live score.
 const id = z.number().int().positive();
@@ -128,7 +128,7 @@ export function trackForecast(match: MatchLike, state: Pick<LiveState, 'status' 
     }
     if (!EXTRA_TIME.has(state.status)) for (const g of match.goals?.rows || []) {
         const t = trackMarket(g.market, home, away, sc);
-        if (t) rows.push({ key: `goals:${g.market}`, kind: 'goals', title: `${g.market} · ${Math.round(g.probability * 100)}%`, status: t[0], detail: t[1] });
+        if (t) rows.push({ key: `goals:${g.market}`, kind: 'goals', title: `${marketLabel(g.market)} · ${Math.round(g.probability * 100)}%`, status: t[0], detail: t[1] });
     }
     const view = match.patterns?.[match.patterns.default_view] || match.patterns?.all;
     const patterns = view ? [...view.top_results, ...view.top_attack_defence] : [];

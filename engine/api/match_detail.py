@@ -300,6 +300,14 @@ def patterns_for(sections, variant="default"):
     return sections.get("patterns")
 
 
+def goals_for(sections, variant="default"):
+    """Goals outlook this reader sees: owners get consensus chances (D172)
+    when the run stored them, else the public Dixon-Coles rows."""
+    if variant == "consensus" and sections.get("goals_consensus"):
+        return sections["goals_consensus"]
+    return sections.get("goals")
+
+
 def retain_matches_pattern(sections, variant="default"):
     """Preserve one selected historical highlight, without broadening eligibility."""
     from copy import deepcopy
@@ -359,7 +367,7 @@ def build_match_core(cur, fixture_id: int, variant: str = "default") -> dict | N
         "context": context,
         "strength": sec.get("strength"),
         "patterns": retain_matches_pattern(sec, variant),
-        "goals": sec.get("goals"),
+        "goals": goals_for(sec, variant),
         "discover": _discover_entry(sec, variant),
     }
 

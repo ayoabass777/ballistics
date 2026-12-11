@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { Match } from '@/lib/research';
+import { marketLabel, type Match } from '@/lib/research';
 import s from './AssistantPreview.module.css';
 
 type Topic = 'overview' | 'goals' | 'patterns';
@@ -27,10 +27,10 @@ export function AssistantPreview({ match }: { match: Match }) {
     const answer = unavailable
         ? 'This match is not going ahead as scheduled. Its pre-match forecast is hidden, so I would not explain it as a current prediction.'
         : topic === 'goals'
-        ? bestGoal ? `${bestGoal.market} is estimated at ${Math.round(bestGoal.probability * 100)}% in this snapshot. That is an estimated chance, not a guarantee. It does not tell you whether the bookmaker’s odds offer value.` : 'There is no goals estimate available for this match.'
+        ? bestGoal ? `${marketLabel(bestGoal.market)} is estimated at ${Math.round(bestGoal.probability * 100)}% in this snapshot. That is an estimated chance, not a guarantee. It does not tell you whether the bookmaker’s odds offer value.` : 'There is no goals estimate available for this match.'
         : topic === 'patterns'
         ? pattern ? `${pattern.team} recorded ${pattern.label.toLowerCase()} in ${pattern.k} of ${pattern.n} ${pattern.context === 'all' ? 'matches across all venues' : `${pattern.context} matches`} this season. This is an observed record, not the chance it happens next time.` : 'There is no qualifying team pattern available for this match.'
-        : `${strengthText}${bestGoal ? ` The highest displayed goal estimate is ${bestGoal.market} at ${Math.round(bestGoal.probability * 100)}%.` : ''} Open the evidence below to check each figure.`;
+        : `${strengthText}${bestGoal ? ` The highest displayed goal estimate is ${marketLabel(bestGoal.market)} at ${Math.round(bestGoal.probability * 100)}%.` : ''} Open the evidence below to check each figure.`;
     const evidence = unavailable ? '#context' : topic === 'goals' && goals ? '#goals' : topic === 'patterns' && patterns ? '#patterns' : strength ? '#strength' : '#context';
 
     return <div className={s.dock}>

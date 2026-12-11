@@ -1,5 +1,7 @@
 # Implementation status
 
+2026-12-10 — D172 consensus Goals outlook on branch `engine/goals-consensus`: `consensus_goals` in `consensus_slips.py` (`attach_discover_picks`, consensus mode) writes `goals_consensus`, stored by `match_store.build_rows`, served by `match_detail.goals_for` for `variant=consensus`. tests/test_goals_consensus.py. From the first engine run after deploy; earlier runs fall back to the public Goals outlook.
+
 2026-12-10 — D171 consensus-ranked match patterns on branch `engine/consensus-match-patterns`: `consensus_pattern_scores` and `patterns_consensus` in `consensus_slips.py` (`attach_discover_picks`, consensus mode), `scores` in `team_patterns.select_patterns`/`select_view`, `patterns_consensus` stored by `match_store.build_rows`, served by `match_detail.patterns_for` for `variant=consensus`. `record_holds_up` gates the consensus score of Discover pattern items and the match page tier. tests/test_patterns_consensus.py, test_discover_pick.py. From the first engine run after deploy; earlier runs fall back to the public patterns.
 
 2026-12-06 — D170 bookmaker odds capture on branch `engine/bookmaker-odds`: `engine/eval/bookmaker_odds.py` (`fair_markets`, `fetch_odds`, `capture`, `report`), migration `db/migrations/0006_bookmaker_odds.sql`, `capture_odds` DockerOperator in `engine_predict_dag.py` (after `consensus`, with `API_KEY`/`API_URL`). `api_fixture_id` added to dbt `fact_fixtures`. tests/test_bookmaker_odds.py; 776 tests pass. Parser checked against a live `/odds` page from staging. Not deployed.
