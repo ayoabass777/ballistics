@@ -217,3 +217,22 @@ Details: [docs/product/implementation-status.md](product/implementation-status.m
   ([docs/product/desktop-match-details-todo.md](product/desktop-match-details-todo.md)).
 - [ ] Design backlog: onboarding / first run; real Strength content (settle
   the Naples label and Big dog threshold rule first); consistent mock/live labels.
+
+
+## Done between 18 Nov and 13 Dec 2026 (checked 2026-12-13)
+
+- Home/away swaps (#36) corrected: Shakhtar Donetsk v Livyi Bereh (128098),
+  NK Lokomotiva Zagreb v Hajduk Split (136811), Koper v Aluminij (153016) are
+  stored with the right home side and finished.
+- Weekly refit after #34/#35 works: `calibration_maps.json` and
+  `calibration_report.json` rewritten on the server (last 13 Dec);
+  `raw.market_watch` has 22 rows.
+- Consensus quorum gate: `raw.consensus_pool` is filled every night (through
+  run 12 Dec).
+- Live data PR #39 merged and deployed: full-time statistics (43,238 rows)
+  and xG (14,811 rows) flowing.
+- Staging operations done 17–18 Nov: deploys keep the engine's runtime files
+  (#34), market watch log in Postgres (#35), research API scipy fix (#37).
+- v1 retirement steps done 17 Nov: DAGs paused, database backed up and
+  restore-tested, `ballistics.football` redirected to beta, `api` record
+  deleted, containers stopped.
