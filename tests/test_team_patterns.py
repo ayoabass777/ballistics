@@ -220,3 +220,25 @@ class ViewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeasonRecordCheckTests(unittest.TestCase):
+    """D173: a team record needs to hold up on this season's numbers alone."""
+
+    def test_long_run_cannot_carry_a_weak_record(self):
+        # Athletic away, Dec 12: Failed to score 2/7 vs league 26.75%. The engine's
+        # Beta (with 8/19 from before this season, D167) is 85% sure it's above.
+        r = rec("away", "goalless", 2, 7, 0.2675, team="Athletic Club")
+        r.update(alpha=17.404, beta=34.596, league_gap=0.0182, league_comparison="above")
+        self.assertGreaterEqual(tp.league_confidence(r), 0.75)
+        self.assertFalse(tp.record_holds_up(r))
+        view = tp.select_view([r])
+        self.assertEqual(view["top_attack_defence"], [])
+        # Still listed lower down, without a league comparison line.
+        self.assertEqual([(x["label"], x["league_comparison"]) for x in view["also"]],
+                         [("Failed to score", "inconclusive")])
+
+    def test_strong_record_still_qualifies(self):
+        r = rec("home", "winless", 12, 14, 0.55)
+        self.assertTrue(tp.record_holds_up(r))
+        self.assertEqual(tp.select_view([r])["top_results"][0]["league_comparison"], "well_above")

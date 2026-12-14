@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from engine.eval.team_patterns import attach_team_patterns, select_patterns
+from engine.eval.team_patterns import attach_team_patterns, record_holds_up, select_patterns  # noqa: F401
 from engine.eval.predict_upcoming import _tier
 from engine.eval.goals_league_blend import blend_probability
 from engine.eval.predict_mismatch import predict_mismatch
@@ -1255,25 +1255,6 @@ def consensus_goals(fixture: dict, cons: dict, rates: dict) -> dict | None:
     rows = [{k: v for k, v in r.items() if k != "_lead"} for r in rows[:GOALS_OUTLOOK_MAX]]
     return {"rows": rows,
             "nothing_stands_out": all(r["league_comparison"] == "typical" for r in rows)}
-
-
-RECORD_CHECK_PRIOR = 15.0      # pre-D167 Beta prior strength, centred on the league
-RECORD_CHECK_CONFIDENCE = 0.75
-
-
-def record_holds_up(p: dict) -> bool:
-    """D171: the shown record (this season's k/n) is above the league on its own
-    numbers: P(rate > league base) >= 0.75 under a Beta prior of 15 matches at the
-    league base. The engine's own confidence also uses the team's long-run record
-    (D167), which lets Larisa's Won 2/6 (13/19 before this season) pass."""
-    k, n, base = p.get("k"), p.get("n"), p.get("base_rate")
-    if k is None or not n or base is None or not 0 < float(base) < 1 or k / n <= float(base):
-        return False
-    from scipy.special import betainc
-    base = float(base)
-    a = RECORD_CHECK_PRIOR * base + k
-    b = RECORD_CHECK_PRIOR * (1 - base) + (n - k)
-    return 1.0 - float(betainc(a, b, base)) >= RECORD_CHECK_CONFIDENCE
 
 
 def consensus_pattern_scores(fixture: dict, cons: dict) -> dict:
