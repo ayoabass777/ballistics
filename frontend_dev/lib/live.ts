@@ -69,8 +69,15 @@ function under(goals: number, line: number, final: boolean): [TrackStatus, strin
     if (final) return ['landed', `Finished with ${plural(goals, 'goal')}`];
     return ['on_track', limit - goals ? `${plural(goals, 'goal')} so far · room for ${limit - goals} more` : `${plural(goals, 'goal')} · no more allowed`];
 }
-/** One Goals outlook market, e.g. "Match Over 1.5", "Molde Over 0.5", "Match Under 3.5", "Match Goals 1-4". */
+/** One market, e.g. "Match Over 1.5", "Molde Over 0.5", "Match Under 3.5", "Match Goals 1-4",
+ *  "Molde Win", "Molde Double Chance" (Molde unbeaten), "BTTS Yes". */
 export function trackMarket(market: string, home: string, away: string, sc: Score): [TrackStatus, string] | null {
+    if (market === 'BTTS Yes') return trackPattern('BTTS', sc.home, sc.away, sc.final);
+    const result = market.match(/^(.*) (Win|Double Chance)$/);
+    if (result) {
+        const side = result[1] === home ? [sc.home, sc.away] : result[1] === away ? [sc.away, sc.home] : null;
+        return side ? trackPattern(result[2] === 'Win' ? 'win' : 'unbeaten', side[0], side[1], sc.final) : null;
+    }
     const m = market.match(/^(.*) (Over|Under) (\d+(?:\.\d)?)$/);
     const range = market.match(/^(.*) Goals (\d+)-(\d+)$/);
     const who = (m || range)?.[1];

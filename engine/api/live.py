@@ -39,7 +39,9 @@ JOIN raw.fact_fixtures f ON f.fixture_id = s.fixture_id
 LEFT JOIN dim.dim_leagues l ON l.league_id = f.league_id
 -- The fixture's last complete run, which is its pre-kickoff forecast (D152).
 LEFT JOIN LATERAL (
-    SELECT m.payload->'discovery' AS discovery, m.payload->'goals'->'rows'->0 AS top_goal
+    -- D174: every reader gets the consensus Discover, so cards keep its pick after kickoff.
+    SELECT coalesce(m.payload->'discovery_consensus', m.payload->'discovery') AS discovery,
+           coalesce(m.payload->'goals_consensus'->'rows'->0, m.payload->'goals'->'rows'->0) AS top_goal
     FROM raw.match_analysis m
     JOIN raw.engine_runs r ON r.run_ds = m.run_ds AND r.status = 'complete'
     WHERE m.fixture_id = s.fixture_id
