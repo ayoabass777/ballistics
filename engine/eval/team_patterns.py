@@ -8,6 +8,10 @@ Qualification depends on the event family (D123):
   * Results and Attack/defence (team events): above the league average and
     league-difference confidence >= 0.75 -- P(theta > league base) when the team is above the league,
     P(theta < base) when below, from the record's Beta(alpha, beta). The
+    record as shown must also hold up on this season's numbers alone
+    (record_holds_up, D173): the engine's Beta includes the team's long-run
+    record (D167), which let Athletic's Failed to score 2/7 (8/19 before this
+    season) pass. The
     engine's calibrated score is not used here: it is fitted on betting
     events only and floors rare events, so it cannot see e.g. Lost 9/10.
   * Match goals (Over/Under, BTTS): ``display_eligible`` (calibrated engine
@@ -101,6 +105,25 @@ def league_confidence(row: dict) -> float | None:
     return round(below if gap < 0 else 1.0 - below, 4)
 
 
+RECORD_CHECK_PRIOR = 15.0      # pre-D167 Beta prior strength, centred on the league
+RECORD_CHECK_CONFIDENCE = 0.75
+
+
+def record_holds_up(p: dict) -> bool:
+    """D171/D173: the shown record (this season's k/n) is above the league on its
+    own numbers: P(rate > league base) >= 0.75 under a Beta prior of 15 matches
+    at the league base. The engine's own confidence also uses the team's
+    long-run record (D167), which lets Larisa's Won 2/6 (13/19 before this
+    season) and Athletic's Failed to score 2/7 (8/19) pass."""
+    k, n, base = p.get("k"), p.get("n"), p.get("base_rate")
+    if k is None or not n or base is None or not 0 < float(base) < 1 or k / n <= float(base):
+        return False
+    base = float(base)
+    a = RECORD_CHECK_PRIOR * base + k
+    b = RECORD_CHECK_PRIOR * (1 - base) + (n - k)
+    return 1.0 - float(betainc(a, b, base)) >= RECORD_CHECK_CONFIDENCE
+
+
 def _gap(r: dict) -> float:
     return abs(r["league_gap"]) if r.get("league_gap") is not None else -1.0
 
@@ -128,7 +151,7 @@ def _qualifies(r: dict) -> bool:
         if r.get("league_comparison") in NO_COMPARISON or (r.get("league_gap") or 0) <= 0:
             return False
         conf = _confidence(r)
-        return conf is not None and conf >= TOP_CONFIDENCE
+        return conf is not None and conf >= TOP_CONFIDENCE and record_holds_up(r)
     return bool(r.get("display_eligible"))
 
 
