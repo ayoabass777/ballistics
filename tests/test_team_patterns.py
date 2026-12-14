@@ -232,11 +232,13 @@ class SeasonRecordCheckTests(unittest.TestCase):
         r.update(alpha=17.404, beta=34.596, league_gap=0.0182, league_comparison="above")
         self.assertGreaterEqual(tp.league_confidence(r), 0.75)
         self.assertFalse(tp.record_holds_up(r))
-        self.assertFalse(tp._qualifies(r))
         view = tp.select_view([r])
         self.assertEqual(view["top_attack_defence"], [])
+        # Still listed lower down, without a league comparison line.
+        self.assertEqual([(x["label"], x["league_comparison"]) for x in view["also"]],
+                         [("Failed to score", "inconclusive")])
 
     def test_strong_record_still_qualifies(self):
         r = rec("home", "winless", 12, 14, 0.55)
         self.assertTrue(tp.record_holds_up(r))
-        self.assertTrue(tp._qualifies(r))
+        self.assertEqual(tp.select_view([r])["top_results"][0]["league_comparison"], "well_above")

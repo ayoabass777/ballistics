@@ -11,7 +11,9 @@ Qualification depends on the event family (D123):
     record as shown must also hold up on this season's numbers alone
     (record_holds_up, D173): the engine's Beta includes the team's long-run
     record (D167), which let Athletic's Failed to score 2/7 (8/19 before this
-    season) pass. The
+    season) pass. A record that fails only this check stays out of the top
+    slots but may still sit in Also / See all, with no league line
+    ("inconclusive"). The
     engine's calibrated score is not used here: it is fitted on betting
     events only and floors rare events, so it cannot see e.g. Lost 9/10.
   * Match goals (Over/Under, BTTS): ``display_eligible`` (calibrated engine
@@ -151,13 +153,20 @@ def _qualifies(r: dict) -> bool:
         if r.get("league_comparison") in NO_COMPARISON or (r.get("league_gap") or 0) <= 0:
             return False
         conf = _confidence(r)
-        return conf is not None and conf >= TOP_CONFIDENCE and record_holds_up(r)
+        return conf is not None and conf >= TOP_CONFIDENCE
     return bool(r.get("display_eligible"))
 
 
+def _shown_holds_up(r: dict) -> bool:
+    """D173: team records need the shown record to hold up on its own season
+    numbers for a top slot and the league line; others may still sit in Also /
+    See all, without the comparison."""
+    return not _team_event(r["event"]) or record_holds_up(r)
+
+
 def _top_ok(r: dict) -> bool:
-    """Team events qualify on confidence already; match goals never top."""
-    return _team_event(r["event"]) and _qualifies(r)
+    """Team events that hold up on this season's numbers; match goals never top."""
+    return _team_event(r["event"]) and _qualifies(r) and record_holds_up(r)
 
 
 def _top_key(r: dict, scores: dict | None = None):
@@ -209,7 +218,7 @@ def _public(r: dict) -> dict:
         "label": label(r["event"]), "k": r["k"], "n": r["n"],
         "rate": round(_rate(r), 4),
         "league_rate": r.get("base_rate"),
-        "league_comparison": comparison_label(r),
+        "league_comparison": comparison_label(r) if _shown_holds_up(r) else "inconclusive",
         "streak": r.get("streak") or 0,
         "context": r.get("context"),
     }
