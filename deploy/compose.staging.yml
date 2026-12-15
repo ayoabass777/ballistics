@@ -213,8 +213,6 @@ services:
       BETA_INVITE_API_KEY: ${BETA_INVITE_API_KEY}
       # D168: Clerk user ids that see owner-only previews (consensus Discover).
       OWNER_USER_IDS: ${OWNER_USER_IDS:-}
-      # Match Recent games icon preview is restricted to one account.
-      RECENT_VENUE_ICONS_USER_ID: ${RECENT_VENUE_ICONS_USER_ID:-}
     depends_on: [account-api, research-api]
     networks: [ballistics]
 
