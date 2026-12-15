@@ -6,4 +6,10 @@ export default async function Page({ params }: {
     params: Promise<{
         fixtureId: string;
     }>;
-}) { const { fixtureId } = await params; const Component = await hasLiveMatchesPreview() ? OwnerMatchPage : MatchPage; return <Suspense><Component fixtureId={fixtureId}/></Suspense>; }
+}) {
+    const { fixtureId } = await params;
+    if (!(await hasLiveMatchesPreview()))
+        return <Suspense><MatchPage fixtureId={fixtureId}/></Suspense>;
+
+    return <Suspense><OwnerMatchPage fixtureId={fixtureId}/></Suspense>;
+}
