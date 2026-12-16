@@ -86,6 +86,7 @@ def test_rejects_events_outside_allow_list(setup, bad):
 @pytest.mark.parametrize('good', [
     event('request_failed', {'api': '/api/research/match/[id]', 'method': 'GET', 'status': 0, 'reason': 'network'}),
     event('client_error', {'route': '/match/[id]', 'kind': 'unhandled_rejection'}),
+    event('client_error', {'route': '/matches', 'kind': 'render'}),
     event('retry_clicked', {'api': '/api/account/leagues'}),
     event('search_used', {'page': 'all', 'result_count': 0, 'query_length': 4}),
     event('filter_changed', {'page': 'discover', 'filter': 'evidence_filter', 'result_count': 12}),

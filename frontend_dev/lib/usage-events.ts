@@ -115,6 +115,13 @@ if (typeof window !== 'undefined' && !(window as { __ballisticsFetch?: boolean }
     window.addEventListener('unhandledrejection', () => track('client_error', { route: routeTemplate(window.location.pathname), kind: 'unhandled_rejection' }));
 }
 
+// A crash caught by the app's error screen: the route only, never the message.
+export function trackRenderError() {
+    if (typeof window === 'undefined') return;
+    track('client_error', { route: routeTemplate(window.location.pathname), kind: 'render' });
+    flush();
+}
+
 export function trackSpeed(name: string, value: number, rating: string) {
     const metric = name.toLowerCase();
     if (!['lcp', 'inp', 'ttfb', 'fcp'].includes(metric)) return;
