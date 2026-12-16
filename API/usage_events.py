@@ -58,7 +58,7 @@ EVENTS: dict[str, dict[str, Any]] = {
     # script error, and a Retry press. No messages: they can carry free text.
     "request_failed": {"api": _api, "method": _enum("GET", "POST", "PUT", "PATCH", "DELETE"),
                        "status": _int_between(0, 599), "reason": _enum("http", "network", "invalid")},
-    "client_error": {"route": _route, "kind": _enum("error", "unhandled_rejection")},
+    "client_error": {"route": _route, "kind": _enum("error", "unhandled_rejection", "render")},
     "retry_clicked": {"api": _api},
     # Search and filters: outcomes only, never the search text.
     "search_used": {"page": _enum("discover", "matches", "all"), "result_count": _count, "query_length": _count},
