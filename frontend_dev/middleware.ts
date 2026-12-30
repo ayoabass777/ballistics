@@ -1,4 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server"
+import { NextResponse } from "next/server"
+import { betaHome } from "@/lib/beta-navigation"
 
 const isProtectedRoute = createRouteMatcher([
   "/dashboard(.*)",
@@ -13,7 +15,14 @@ const isProtectedRoute = createRouteMatcher([
   "/settings(.*)",
 ])
 
+// Signed-in members skip the public welcome page and land on their beta home.
+const isEntryRoute = createRouteMatcher(["/", "/welcome"])
+
 export default clerkMiddleware(async (auth, req) => {
+  if (isEntryRoute(req)) {
+    const { userId } = await auth()
+    if (userId) return NextResponse.redirect(new URL(betaHome(), req.url))
+  }
   if (isProtectedRoute(req)) {
     await auth.protect()
   }
