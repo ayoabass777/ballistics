@@ -158,12 +158,6 @@
 @media(max-width:700px) { .stickyTitle .fixtureIdentity { gap:6px; } .panel { scroll-margin-top:230px; } }
 @media(max-width:700px) {
  .matchBody > [data-match-section] { margin-top:20px; }
- .matchBody .matchStickyCompact { gap:4px; padding-block:6px; }
- .matchStickyCompact .matchMetadata { display:none; }
- .matchStickyCompact .stickyTitle h1 { font-size:12px; line-height:16px; }
- .matchStickyCompact .fixtureIdentity { font-size:12px; line-height:16px; }
- .matchStickyCompact .fixtureIdentity .crest, .matchStickyCompact .fixtureIdentity .crest img { width:18px; height:18px; }
- .matchStickyCompact .chips a { min-height:36px; }
  .mobileSwipeCue { display:block; margin:0; }
 }
 .card > .small { display:flex; flex-direction:column; gap:10px; }
