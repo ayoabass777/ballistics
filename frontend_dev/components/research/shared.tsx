@@ -83,11 +83,12 @@ export function useResource<T>(url: string | null, schema: z.ZodType<T>) {
     const kept = url && state.url !== url ? resources.get(url) : undefined;
     return { ...(state.url === url ? state : kept ? { data: kept.data as T, error: '', busy: false } : { data: null, error: '', busy: true }), retry: () => { if (url) track('retry_clicked', { api: apiTemplate(url) }); setRevision(x => x + 1); } };
 }
-export function ResourceState({ busy, error, retry }: {
+export function ResourceState({ busy, error, retry, loadingText = 'Loading match research…' }: {
+    loadingText?: string;
     busy: boolean;
     error: string;
     retry: () => void;
-}) { return busy ? <p className={s.empty} role="status">Loading match research…</p> : error ? <div className={s.notice} role="alert"><p>{error}</p><Button onClick={retry}>Try again</Button></div> : null; }
+}) { return busy ? <p className={s.empty} role="status">{loadingText}</p> : error ? <div className={s.notice} role="alert"><p>{error}</p><Button onClick={retry}>Try again</Button></div> : null; }
 export function useSaved() {
     const { user, isLoaded } = useUser();
     const key = user ? `ballistics:saved:v1:${user.id}` : null;

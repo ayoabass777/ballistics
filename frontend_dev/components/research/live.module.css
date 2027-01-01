@@ -76,3 +76,4 @@
   .fixtureItem .clock { font-size:11px; gap:3px; }
   .fixtureItem .score { font-size:15px; }
 }
+.fixtureItem .clock { white-space:normal; line-height:1.2; }
